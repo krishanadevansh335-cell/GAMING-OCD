@@ -10,6 +10,7 @@ members = [
   "crates/gcc-routing",
   "crates/gcc-telemetry",
   "crates/gcc-game-mode",
+  "crates/gcc-gamemode-cli",
   "platform/windows",
   "platform/linux",
 ]

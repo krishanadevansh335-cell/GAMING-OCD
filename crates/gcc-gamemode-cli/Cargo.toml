@@ -1,0 +1,17 @@
+[package]
+name = "gcc-gamemode-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "gcc-gamemode"
+path = "src/main.rs"
+
+[dependencies]
+gcc-core = { path = "../gcc-core" }
+gcc-game-mode = { path = "../gcc-game-mode" }
+platform-windows = { path = "../../platform/windows" }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -126,6 +126,39 @@ impl ProcessFreezer {
         Ok(session)
     }
 
+    /// Dry-run preview: returns `(would_suspend, protected_count)` without freezing anything.
+    pub fn preview_for_game(
+        &mut self,
+        game_pid: Option<u32>,
+        game_exe: &str,
+    ) -> Result<(Vec<(u32, String)>, usize)> {
+        self.whitelist = ProcessWhitelist::default();
+        self.whitelist.add_session_whitelist(game_exe);
+
+        let running = self.enumerate_running_processes()?;
+        let current_pid = std::process::id();
+        let mut protected_pids = HashSet::new();
+        protected_pids.insert(0);
+        protected_pids.insert(4);
+        protected_pids.insert(current_pid);
+        if let Some(pid) = game_pid {
+            protected_pids.insert(pid);
+        }
+
+        let mut would_suspend = Vec::new();
+        let mut protected_count = 0usize;
+
+        for (pid, exe_name) in running {
+            if protected_pids.contains(&pid) || self.whitelist.is_protected(&exe_name) {
+                protected_count += 1;
+            } else {
+                would_suspend.push((pid, exe_name));
+            }
+        }
+
+        Ok((would_suspend, protected_count))
+    }
+
     /// Automatically resumes all suspended processes in reverse order
     pub fn resume_session(&self, session: &SuspendedSession) -> Result<()> {
         for &pid in session.suspended_pids.iter().rev() {
@@ -210,6 +243,17 @@ impl ProcessFreezer {
     pub fn remove_recovery_lockfile(&self) {
         let path = Self::recovery_path();
         let _ = fs::remove_file(path);
+    }
+
+    /// Reads the current recovery lockfile without resuming it
+    pub fn read_active_session() -> Result<Option<SuspendedSession>> {
+        let path = Self::recovery_path();
+        if path.exists() {
+            let content = fs::read_to_string(&path)?;
+            let session: SuspendedSession = serde_json::from_str(&content)?;
+            return Ok(Some(session));
+        }
+        Ok(None)
     }
 
     /// Recovers any pending suspended processes from a previous crash/abrupt shutdown
