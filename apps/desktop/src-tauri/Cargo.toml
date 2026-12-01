@@ -11,6 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
 gcc-core = { path = "../../../crates/gcc-core" }
+gcc-launcher = { path = "../../../crates/gcc-launcher" }
 gcc-library = { path = "../../../crates/gcc-library" }
 gcc-routing = { path = "../../../crates/gcc-routing" }
 gcc-game-mode = { path = "../../../crates/gcc-game-mode" }

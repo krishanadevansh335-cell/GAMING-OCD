@@ -19,3 +19,10 @@ export interface SystemStats {
   arch: string;
   active_game_mode: boolean;
 }
+
+export interface LaunchResult {
+  pid: number;
+  game_title: string;
+  suspended_count: number;
+  status: string;
+}

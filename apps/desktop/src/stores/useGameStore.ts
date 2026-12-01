@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Game } from '../types/game';
+import { Game, LaunchResult } from '../types/game';
 import { tauriBridge } from '../services/tauriBridge';
 
 interface GameState {
@@ -7,17 +7,19 @@ interface GameState {
   selectedGame: Game | null;
   activeTab: string;
   isLoading: boolean;
+  activeSession: LaunchResult | null;
   setActiveTab: (tab: string) => void;
   setSelectedGame: (game: Game | null) => void;
   loadGames: () => Promise<void>;
-  launchCurrentGame: (id: string) => Promise<void>;
+  launchCurrentGame: (id: string) => Promise<LaunchResult>;
 }
 
 export const useGameStore = create<GameState>((set) => ({
   games: [],
   selectedGame: null,
-  activeTab: 'library',
+  activeTab: 'home',
   isLoading: false,
+  activeSession: null,
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSelectedGame: (game) => set({ selectedGame: game }),
   loadGames: async () => {
@@ -26,6 +28,8 @@ export const useGameStore = create<GameState>((set) => ({
     set({ games: list, selectedGame: list[0] ?? null, isLoading: false });
   },
   launchCurrentGame: async (id: string) => {
-    await tauriBridge.launchGame(id);
+    const res = await tauriBridge.launchGame(id);
+    set({ activeSession: res });
+    return res;
   },
 }));

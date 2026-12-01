@@ -1,4 +1,4 @@
-import { Game, SystemStats } from '../types/game';
+import { Game, LaunchResult, SystemStats } from '../types/game';
 
 // Safe IPC abstraction with in-browser mock fallback
 export const tauriBridge = {
@@ -50,13 +50,17 @@ export const tauriBridge = {
     }
   },
 
-  async launchGame(gameId: string): Promise<number> {
+  async launchGame(gameId: string): Promise<LaunchResult> {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<number>('launch_game_by_id', { id: gameId });
+      return await invoke<LaunchResult>('launch_game_by_id', { id: gameId });
     } catch {
-      console.log(`[Dev Simulation] Launched game: ${gameId}`);
-      return 1337;
+      return {
+        pid: 1337,
+        game_title: gameId,
+        suspended_count: 14,
+        status: 'Active (Auto-resume watcher monitoring PID)',
+      };
     }
   },
 

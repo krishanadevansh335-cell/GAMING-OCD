@@ -1,13 +1,34 @@
 import React from 'react';
-import { Play, Sparkles, ShieldCheck, Zap } from 'lucide-react';
+import { Play, Sparkles, ShieldCheck, Zap, PauseCircle, Activity } from 'lucide-react';
 import { useGameStore } from '../../stores/useGameStore';
 
 export const HomePage: React.FC = () => {
-  const { games, launchCurrentGame } = useGameStore();
+  const { games, launchCurrentGame, activeSession } = useGameStore();
   const heroGame = games[0];
 
   return (
     <div className="p-8 space-y-8">
+      {/* Active Game Mode Session Status Banner */}
+      {activeSession && (
+        <div className="p-4 rounded-xl border border-cyan-500/50 bg-cyan-950/40 text-cyan-200 flex items-center justify-between shadow-[0_0_20px_rgba(6,182,212,0.15)] animate-pulse">
+          <div className="flex items-center gap-3">
+            <Activity className="w-5 h-5 text-cyan-400" />
+            <div>
+              <div className="font-bold text-sm text-white">
+                Game Mode Active — {activeSession.game_title} (PID: {activeSession.pid})
+              </div>
+              <div className="text-xs text-cyan-300/80">
+                {activeSession.suspended_count} background applications suspended • Auto-resume watcher armed
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1 bg-cyan-500/20 rounded-lg border border-cyan-400/30">
+            <PauseCircle className="w-4 h-4 text-cyan-400" />
+            Zero-Loss Reversible Freeze
+          </div>
+        </div>
+      )}
+
       {/* Hero Banner */}
       {heroGame && (
         <div className="relative rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-900/40 p-8 shadow-2xl">
@@ -21,7 +42,7 @@ export const HomePage: React.FC = () => {
 
             <h1 className="text-4xl font-extrabold tracking-tight text-white">{heroGame.title}</h1>
             <p className="text-neutral-400 text-sm leading-relaxed">
-              Ready to launch via {heroGame.platform}. Optimized performance profile applied automatically.
+              Ready to launch via {heroGame.platform}. Milestone 1 process isolation and auto-resume enabled.
             </p>
 
             <div className="flex items-center gap-4 pt-2">
@@ -35,7 +56,7 @@ export const HomePage: React.FC = () => {
 
               <div className="flex items-center gap-2 text-xs text-neutral-400 bg-neutral-900/80 px-3 py-2 rounded-lg border border-neutral-800">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Anti-Cheat Verified</span>
+                <span>Anti-Cheat Whitelisted</span>
               </div>
             </div>
           </div>
@@ -47,28 +68,30 @@ export const HomePage: React.FC = () => {
         <div className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/40">
           <div className="flex items-center gap-3 text-cyan-400 mb-2">
             <Zap className="w-5 h-5" />
-            <h3 className="font-semibold text-sm text-neutral-200">OS Handoff Target</h3>
+            <h3 className="font-semibold text-sm text-neutral-200">Session Lifecycle</h3>
           </div>
-          <p className="text-2xl font-bold text-neutral-100">Bazzite Linux</p>
-          <p className="text-xs text-neutral-400 mt-1">Boot priority configured for next restart</p>
+          <p className="text-2xl font-bold text-neutral-100">
+            {activeSession ? 'Monitoring' : 'Standby'}
+          </p>
+          <p className="text-xs text-neutral-400 mt-1">Zero manual resume needed upon exit</p>
         </div>
 
         <div className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/40">
           <div className="flex items-center gap-3 text-emerald-400 mb-2">
             <ShieldCheck className="w-5 h-5" />
-            <h3 className="font-semibold text-sm text-neutral-200">Compatibility Index</h3>
+            <h3 className="font-semibold text-sm text-neutral-200">Process Guard</h3>
           </div>
-          <p className="text-2xl font-bold text-neutral-100">98% Verified</p>
-          <p className="text-xs text-neutral-400 mt-1">Steam Proton & Windows Native</p>
+          <p className="text-2xl font-bold text-neutral-100">Whitelist Armed</p>
+          <p className="text-xs text-neutral-400 mt-1">Audio, Shell & Driver stacks protected</p>
         </div>
 
         <div className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/40">
           <div className="flex items-center gap-3 text-purple-400 mb-2">
             <Sparkles className="w-5 h-5" />
-            <h3 className="font-semibold text-sm text-neutral-200">Game Mode State</h3>
+            <h3 className="font-semibold text-sm text-neutral-200">Reversibility Lock</h3>
           </div>
-          <p className="text-2xl font-bold text-neutral-100">Ultra Priority</p>
-          <p className="text-xs text-neutral-400 mt-1">Background apps throttled, GPU boosted</p>
+          <p className="text-2xl font-bold text-neutral-100">Crash-Safe</p>
+          <p className="text-xs text-neutral-400 mt-1">Recovery lockfile written to AppData</p>
         </div>
       </div>
     </div>
