@@ -63,3 +63,8 @@ pnpm --filter desktop dev
 # Launch desktop app with Tauri 2
 pnpm --filter desktop tauri dev
 ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
