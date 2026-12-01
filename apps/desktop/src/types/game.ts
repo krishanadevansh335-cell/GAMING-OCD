@@ -26,3 +26,7 @@ export interface LaunchResult {
   suspended_count: number;
   status: string;
 }
+
+export interface GameModeConfig {
+  keep_running: string[];
+}

@@ -8,6 +8,7 @@ authors.workspace = true
 [dependencies]
 gcc-core = { path = "../gcc-core" }
 gcc-game-mode = { path = "../gcc-game-mode" }
+gcc-library = { path = "../gcc-library" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }

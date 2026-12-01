@@ -1,4 +1,4 @@
-import { Game, LaunchResult, SystemStats } from '../types/game';
+import { Game, GameModeConfig, LaunchResult, SystemStats } from '../types/game';
 
 // Safe IPC abstraction with in-browser mock fallback
 export const tauriBridge = {
@@ -70,6 +70,35 @@ export const tauriBridge = {
       return await invoke<string>('request_os_reboot', { targetOs });
     } catch {
       return `[Dev Simulation] Reboot target ${targetOs} scheduled successfully`;
+    }
+  },
+
+  async getGameModeConfig(): Promise<GameModeConfig> {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<GameModeConfig>('get_gamemode_config');
+    } catch {
+      return {
+        keep_running: [
+          'discord.exe',
+          'discordptb.exe',
+          'discordcanary.exe',
+          'teamspeak3.exe',
+          'steam.exe',
+          'steamservice.exe',
+          'steamwebhelper.exe',
+          'gameoverlayui.exe',
+        ],
+      };
+    }
+  },
+
+  async updateGameModeConfig(config: GameModeConfig): Promise<void> {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke<void>('update_gamemode_config', { config });
+    } catch {
+      console.log('[Dev Simulation] Updated GameMode config:', config);
     }
   },
 };

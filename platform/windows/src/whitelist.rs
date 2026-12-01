@@ -1,3 +1,4 @@
+use crate::config::GameModeConfig;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
@@ -30,6 +31,8 @@ impl Default for ProcessWhitelist {
             "startmenuexperiencehost.exe",
             "shellexperiencehost.exe",
             "textinputhost.exe",
+            "conhost.exe",
+            "runtimebroker.exe",
         ];
         for exe in core_os {
             list.insert(exe.to_lowercase());
@@ -70,6 +73,8 @@ impl Default for ProcessWhitelist {
             "beservice.exe",
             "vgtray.exe",
             "vgc.exe",
+            "eaanticheat.gameservice.exe",
+            "eaanticheat.gameservicelauncher.exe",
         ];
         for exe in security_anticheat {
             list.insert(exe.to_lowercase());
@@ -87,6 +92,15 @@ impl Default for ProcessWhitelist {
             list.insert(exe.to_lowercase());
         }
 
+        // 6. Load persistent keep_running from user config (fallback to defaults)
+        let config = GameModeConfig::load_or_create().unwrap_or_default();
+        for exe in config.keep_running {
+            let trimmed = exe.trim().to_lowercase();
+            if !trimmed.is_empty() {
+                list.insert(trimmed);
+            }
+        }
+
         Self {
             protected_executables: list,
         }
@@ -94,12 +108,28 @@ impl Default for ProcessWhitelist {
 }
 
 impl ProcessWhitelist {
+    /// Reloads persistent `keep_running` entries from disk so user config edits
+    /// take effect on the next session without rebuilding.
+    pub fn reload_user_config(&mut self) {
+        if let Ok(config) = GameModeConfig::load_or_create() {
+            for exe in config.keep_running {
+                let trimmed = exe.trim().to_lowercase();
+                if !trimmed.is_empty() {
+                    self.protected_executables.insert(trimmed);
+                }
+            }
+        }
+    }
+
     pub fn is_protected(&self, exe_name: &str) -> bool {
         let normalized = exe_name.to_lowercase();
         self.protected_executables.contains(&normalized)
     }
 
     pub fn add_session_whitelist(&mut self, exe_name: &str) {
-        self.protected_executables.insert(exe_name.to_lowercase());
+        let normalized = exe_name.trim().to_lowercase();
+        if !normalized.is_empty() {
+            self.protected_executables.insert(normalized);
+        }
     }
 }

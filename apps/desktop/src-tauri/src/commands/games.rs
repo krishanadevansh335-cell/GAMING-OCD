@@ -1,10 +1,12 @@
-use gcc_core::{ExecutionTarget, GameEntry, PlatformId};
+use gcc_core::GameEntry;
+use gcc_game_mode::GameModeConfig;
 use gcc_launcher::LauncherService;
 use gcc_library::{GameScanner, SteamScanner};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
 static LAUNCHER: Mutex<Option<LauncherService>> = Mutex::new(None);
+static SCANNED_GAMES: Mutex<Vec<GameEntry>> = Mutex::new(Vec::new());
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LaunchResult {
@@ -17,37 +19,45 @@ pub struct LaunchResult {
 #[tauri::command]
 pub fn list_games() -> Result<Vec<GameEntry>, String> {
     let scanner = SteamScanner;
-    scanner.scan().map_err(|e| e.to_string())
+    let games = scanner.scan().map_err(|e| e.to_string())?;
+    if let Ok(mut cache) = SCANNED_GAMES.lock() {
+        *cache = games.clone();
+    }
+    Ok(games)
 }
 
 #[tauri::command]
 pub fn launch_game_by_id(id: String) -> Result<LaunchResult, String> {
+    // Look up scanned GameEntry from cache, or rescan if cache is empty
+    let game_entry = {
+        let cached = SCANNED_GAMES
+            .lock()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .find(|g| g.id == id)
+            .cloned();
+
+        if let Some(found) = cached {
+            found
+        } else {
+            let fresh = SteamScanner.scan().map_err(|e| e.to_string())?;
+            if let Ok(mut cache) = SCANNED_GAMES.lock() {
+                *cache = fresh.clone();
+            }
+            fresh
+                .into_iter()
+                .find(|g| g.id == id)
+                .ok_or_else(|| format!("Game with id '{}' not found in Steam library", id))?
+        }
+    };
+
     let mut launcher_guard = LAUNCHER.lock().map_err(|e| e.to_string())?;
     if launcher_guard.is_none() {
         *launcher_guard = Some(LauncherService::new());
     }
     let launcher = launcher_guard.as_mut().unwrap();
 
-    // Look up or construct game entry
-    let game = GameEntry {
-        id: id.clone(),
-        title: if id == "steam_cyberpunk" {
-            "Cyberpunk 2077".into()
-        } else if id == "steam_elden_ring" {
-            "Elden Ring".into()
-        } else {
-            "Target Game".into()
-        },
-        platform: PlatformId::Steam,
-        executable_path: Some("cmd.exe".into()), // Test fallback or real game binary
-        install_directory: None,
-        launch_arguments: vec!["/c".into(), "timeout /t 5".into()],
-        target: ExecutionTarget::NativeWindows,
-        is_favorite: true,
-        banner_image: None,
-    };
-
-    let (pid, session_opt) = launcher.launch(&game).map_err(|e| e.to_string())?;
+    let (pid, session_opt) = launcher.launch(&game_entry).map_err(|e| e.to_string())?;
     let suspended_count = session_opt
         .as_ref()
         .map(|s| s.session.suspended_pids.len())
@@ -55,8 +65,36 @@ pub fn launch_game_by_id(id: String) -> Result<LaunchResult, String> {
 
     Ok(LaunchResult {
         pid,
-        game_title: game.title,
+        game_title: game_entry.title,
         suspended_count,
-        status: "Active (Auto-resume watcher monitoring PID)".into(),
+        status: "Active (Auto-resume watcher monitoring real game PID)".into(),
     })
+}
+
+#[tauri::command]
+pub fn get_gamemode_config() -> Result<GameModeConfig, String> {
+    let mut launcher_guard = LAUNCHER.lock().map_err(|e| e.to_string())?;
+    if launcher_guard.is_none() {
+        *launcher_guard = Some(LauncherService::new());
+    }
+    launcher_guard
+        .as_ref()
+        .unwrap()
+        .game_mode
+        .get_config()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_gamemode_config(config: GameModeConfig) -> Result<(), String> {
+    let mut launcher_guard = LAUNCHER.lock().map_err(|e| e.to_string())?;
+    if launcher_guard.is_none() {
+        *launcher_guard = Some(LauncherService::new());
+    }
+    launcher_guard
+        .as_ref()
+        .unwrap()
+        .game_mode
+        .update_config(&config)
+        .map_err(|e| e.to_string())
 }

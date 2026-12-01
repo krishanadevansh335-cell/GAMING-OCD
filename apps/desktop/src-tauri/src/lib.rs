@@ -7,6 +7,8 @@ pub fn run() {
             commands::system::get_system_summary,
             commands::games::list_games,
             commands::games::launch_game_by_id,
+            commands::games::get_gamemode_config,
+            commands::games::update_gamemode_config,
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
         ])

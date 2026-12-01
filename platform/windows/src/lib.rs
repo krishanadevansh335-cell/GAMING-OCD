@@ -1,6 +1,8 @@
-pub mod whitelist;
+pub mod config;
 pub mod process_freezer;
+pub mod whitelist;
 
+pub use config::GameModeConfig;
 pub use process_freezer::{ProcessFreezer, SuspendedSession};
 pub use whitelist::ProcessWhitelist;
 

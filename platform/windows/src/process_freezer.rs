@@ -70,9 +70,20 @@ impl ProcessFreezer {
     }
 
     /// Primary entry point: Automatically snapshots non-essential background processes,
-    /// protects the game process & its children, and reversibly suspends them.
-    pub fn freeze_for_game(&mut self, game_pid: u32, game_exe: &str) -> Result<SuspendedSession> {
+    /// reloads user `keep_running` config, protects the game process & sibling exes,
+    /// and reversibly suspends non-whitelisted background processes.
+    pub fn freeze_for_game(
+        &mut self,
+        game_pid: u32,
+        game_exe: &str,
+        extra_session_exes: &[String],
+    ) -> Result<SuspendedSession> {
+        // Re-initialize whitelist from defaults + latest %LOCALAPPDATA%\gaming-ocd\config.json
+        self.whitelist = ProcessWhitelist::default();
         self.whitelist.add_session_whitelist(game_exe);
+        for sibling in extra_session_exes {
+            self.whitelist.add_session_whitelist(sibling);
+        }
 
         let running_processes = self.enumerate_running_processes()?;
         let mut suspended = Vec::new();
