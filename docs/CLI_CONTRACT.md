@@ -32,6 +32,8 @@ Freezes non-whitelisted background processes (respecting `%LOCALAPPDATA%\gaming-
 
 ### 2. `gcc-gamemode resume`
 Resumes all processes recorded in `suspended_session.lock` in reverse order and removes the lockfile. Idempotent when idle.
+
+> **External Consumer Crash-Recovery Rule:** External callers (such as a Playnite `GenericPlugin`) **must** invoke `gcc-gamemode resume` once unconditionally on their own startup (`OnApplicationStarted`) in addition to `OnGameStopped`, so any orphaned session left by an unexpected launcher crash is immediately thawed.
 ```json
 {
   "schema_version": 1,
