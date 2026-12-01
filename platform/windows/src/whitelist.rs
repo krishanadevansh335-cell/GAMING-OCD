@@ -14,17 +14,24 @@ impl Default for ProcessWhitelist {
         // 1. Critical Windows OS & Shell components
         let core_os = [
             "system",
+            "secure system",
+            "registry",
+            "memory compression",
             "smss.exe",
             "csrss.exe",
             "wininit.exe",
             "services.exe",
             "lsass.exe",
+            "lsaiso.exe",
+            "ngciso.exe",
             "svchost.exe",
             "winlogon.exe",
             "explorer.exe",
             "dwm.exe",
             "taskhostw.exe",
             "sihost.exe",
+            "shellhost.exe",
+            "applicationframehost.exe",
             "fontdrvhost.exe",
             "ctfmon.exe",
             "searchhost.exe",
@@ -33,16 +40,25 @@ impl Default for ProcessWhitelist {
             "textinputhost.exe",
             "conhost.exe",
             "runtimebroker.exe",
+            "wudfhost.exe",
+            "dashost.exe",
+            "wlanext.exe",
         ];
         for exe in core_os {
             list.insert(exe.to_lowercase());
         }
 
-        // 2. Audio & Input stacks
+        // 2. Audio, Network & Input stacks
         let audio_input = [
             "audiodg.exe",
+            "rtkauduservice64.exe",
+            "intelaudioservice.exe",
+            "dtsapo4service.exe",
             "gameinputsvc.exe",
+            "gameinputredistservice.exe",
+            "gameinputrawinputproxy.exe",
             "hidserv.exe",
+            "killernetworkservice.exe",
         ];
         for exe in audio_input {
             list.insert(exe.to_lowercase());
@@ -65,8 +81,13 @@ impl Default for ProcessWhitelist {
         // 4. Security, Antivirus & Anticheat processes
         let security_anticheat = [
             "msmpeng.exe",
+            "mpdefendercoreservice.exe",
+            "defendersessionhelper.exe",
+            "defenderaiplatformhost.exe",
             "nissrv.exe",
             "securityhealthservice.exe",
+            "securityhealthsystray.exe",
+            "smartscreen.exe",
             "easyanticheat.exe",
             "easyanticheat_eos.exe",
             "battleye.exe",
@@ -75,6 +96,7 @@ impl Default for ProcessWhitelist {
             "vgc.exe",
             "eaanticheat.gameservice.exe",
             "eaanticheat.gameservicelauncher.exe",
+            "discordsystemhelper.exe",
         ];
         for exe in security_anticheat {
             list.insert(exe.to_lowercase());

@@ -18,6 +18,7 @@ impl Default for GameModeConfig {
                 "discord.exe".into(),
                 "discordptb.exe".into(),
                 "discordcanary.exe".into(),
+                "discordsystemhelper.exe".into(),
                 "mumble.exe".into(),
                 "teamspeak3.exe".into(),
                 // Storefronts & overlays needed during gameplay
