@@ -1,4 +1,4 @@
-import { Game, GameModeConfig, LaunchResult, SystemStats } from '../types/game';
+import { AudioDeviceInfo, Game, GameModeConfig, LaunchResult, MumbleStatus, SystemStats } from '../types/game';
 
 // Safe IPC abstraction with in-browser mock fallback
 export const tauriBridge = {
@@ -99,6 +99,32 @@ export const tauriBridge = {
       await invoke<void>('update_gamemode_config', { config });
     } catch {
       console.log('[Dev Simulation] Updated GameMode config:', config);
+    }
+  },
+
+  async getMumbleStatus(): Promise<MumbleStatus> {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<MumbleStatus>('get_mumble_status');
+    } catch {
+      return { installed: false, running: false };
+    }
+  },
+
+  async launchMumble(): Promise<number> {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<number>('launch_mumble');
+  },
+
+  async listAudioDevices(): Promise<AudioDeviceInfo[]> {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      return await invoke<AudioDeviceInfo[]>('list_audio_devices');
+    } catch {
+      return [
+        { id: 'sim-out', name: 'Speakers (Realtek Audio)', flow: 'Render', status: 'OK' },
+        { id: 'sim-in', name: 'Microphone Array', flow: 'Capture', status: 'OK' },
+      ];
     }
   },
 };

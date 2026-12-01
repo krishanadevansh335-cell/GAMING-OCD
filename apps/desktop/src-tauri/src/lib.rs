@@ -9,6 +9,9 @@ pub fn run() {
             commands::games::launch_game_by_id,
             commands::games::get_gamemode_config,
             commands::games::update_gamemode_config,
+            commands::audio::get_mumble_status,
+            commands::audio::launch_mumble,
+            commands::audio::list_audio_devices,
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
         ])

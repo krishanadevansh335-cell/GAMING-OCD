@@ -30,3 +30,16 @@ export interface LaunchResult {
 export interface GameModeConfig {
   keep_running: string[];
 }
+
+export interface MumbleStatus {
+  installed: boolean;
+  running: boolean;
+  install_path?: string;
+}
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  flow: 'Render' | 'Capture' | string;
+  status: string;
+}
