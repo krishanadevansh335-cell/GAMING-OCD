@@ -1,12 +1,18 @@
 pub mod audio;
 pub mod config;
 pub mod mumble;
+pub mod power;
 pub mod process_freezer;
 pub mod whitelist;
 
 pub use audio::{list_windows_audio_devices, AudioDeviceInfo};
 pub use config::GameModeConfig;
 pub use mumble::{detect_mumble, launch_mumble, MumbleStatus};
+pub use power::{
+    detect_power_source, get_active_power_scheme, get_process_creation_time, guid_to_string,
+    restore_process_priority, set_active_power_scheme, set_process_priority, PowerSource,
+    ProcessPriorityLevel, GUID_HIGH_PERFORMANCE, GUID_ULTIMATE_PERFORMANCE,
+};
 pub use process_freezer::{ProcessFreezer, SuspendedSession};
 pub use whitelist::ProcessWhitelist;
 

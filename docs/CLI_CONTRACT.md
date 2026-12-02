@@ -1,73 +1,49 @@
-# `gcc-gamemode` CLI JSON Contract (v1)
+# `gcc-gamemode` CLI JSON Contract (v2)
 
-`gcc-gamemode` (`crates/gcc-gamemode-cli`) provides a stable, machine-readable JSON stdout contract over the `platform/windows` Game Mode engine so external consumers (such as a C# Playnite `GenericPlugin` hooking `OnGameStarted` / `OnGameStopped`) can share the exact same Rust core as the Tauri 2 desktop app.
+`gcc-gamemode` (`crates/gcc-gamemode-cli`) exposes the unified `GameSession` lifecycle (`IDLE → PREPARING → RUNNING → RECOVERING → IDLE`) over a machine-readable JSON stdout contract so Playnite and Tauri share the exact same Rust engine.
 
 ---
 
 ## Exit Codes
 | Code | Meaning |
 | :--- | :--- |
-| `0` | Success (including idempotent `resume` when no active session exists) |
+| `0` | Success (including idempotent `stop` / `resume` / `recover` when idle) |
 | `2` | Invalid arguments / missing required flag |
-| `3` | Runtime or Windows API failure |
+| `3` | Runtime, conflict, or Windows API failure |
 
-Every response (success or error) emits a single JSON object on `stdout` with `"schema_version": 1`.
+Every response emits a single JSON object on `stdout` with `"schema_version": 2`.
 
 ---
 
-## Subcommands
+## Unified Session Subcommands
 
-### 1. `gcc-gamemode suspend --game-pid <pid> --game-exe <name.exe>`
-Freezes non-whitelisted background processes (respecting `%LOCALAPPDATA%\gaming-ocd\config.json` `keep_running` including Discord, Steam, and Mumble) and persists `suspended_session.lock`.
+### 1. `gcc-gamemode start --game-pid <pid> --game-exe <name.exe> [--game-id <id>] [--owner <playnite|cli>] [--priority <normal|above_normal|high>] [--no-power]`
+Starts a unified `GameSession`: checks for conflicting live sessions, records prior power scheme & PID creation time in `session_journal.json`, switches power plan on AC (unless `--no-power` or on battery), applies requested priority (`normal` default), freezes non-whitelisted background processes, and returns:
 ```json
 {
-  "schema_version": 1,
-  "status": "suspended",
+  "schema_version": 2,
+  "status": "running",
+  "session_id": "gcc-12345-1733100000",
+  "state": "RUNNING",
   "game_pid": 12345,
   "game_exe": "r5apex_dx12.exe",
   "suspended_pids": [4100, 4212],
-  "suspended_count": 2
+  "suspended_count": 2,
+  "operations": [
+    { "operation": "power_plan", "status": "applied", "detail": "..." },
+    { "operation": "process_suspend", "status": "applied", "detail": "..." }
+  ]
 }
 ```
 
-### 2. `gcc-gamemode resume`
-Resumes all processes recorded in `suspended_session.lock` in reverse order and removes the lockfile. Idempotent when idle.
+### 2. `gcc-gamemode stop`
+Unconditionally stops and rolls back the active session (resumes processes, restores prior power scheme & priority, removes `session_journal.json`). Idempotent when idle.
 
-> **External Consumer Crash-Recovery Rule:** External callers (such as a Playnite `GenericPlugin`) **must** invoke `gcc-gamemode resume` once unconditionally on their own startup (`OnApplicationStarted`) in addition to `OnGameStopped`, so any orphaned session left by an unexpected launcher crash is immediately thawed.
-```json
-{
-  "schema_version": 1,
-  "status": "resumed",
-  "resumed_pids": [4100, 4212],
-  "resumed_count": 2
-}
-```
-
-### 3. `gcc-gamemode dry-run --game-exe <name.exe> [--game-pid <pid>]`
-Previews which processes would be suspended without modifying any process state.
-```json
-{
-  "schema_version": 1,
-  "status": "dry_run",
-  "game_exe": "r5apex_dx12.exe",
-  "would_suspend_count": 12,
-  "protected_count": 48,
-  "would_suspend": [{ "pid": 4100, "exe": "OneDrive.exe" }]
-}
-```
+### 3. `gcc-gamemode recover`
+**Safe for Playnite `OnApplicationStarted`:** Checks `session_journal.json` and verifies PID + process creation time. If the owning session/game is still alive, returns `"status": "active_preserved"` without touching anything; only recovers genuinely stale/crashed sessions (`"status": "recovered"` or `"idle"`).
 
 ### 4. `gcc-gamemode status`
-Reports `"active"` (with `game_pid`, `game_exe`, `suspended_pids`) or `"idle"`.
+Reports current `session_id`, `state`, `owner`, `game_pid`, `game_exe`, and `suspended_pids`.
 
-### 5. `gcc-gamemode config`
-Outputs the active `config.json` path and `keep_running` list.
-
-### Error Envelope (Exit Codes `2` or `3`)
-```json
-{
-  "schema_version": 1,
-  "status": "error",
-  "code": "MISSING_GAME_PID",
-  "message": "Usage: gcc-gamemode suspend --game-pid <pid> --game-exe <name.exe>"
-}
-```
+### 5. Legacy/Granular Subcommands (`dry-run`, `suspend`, `resume`, `config`)
+Preserved for diagnostics and compatibility (`resume` delegates to full session rollback when `session_journal.json` is present).
