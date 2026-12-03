@@ -198,11 +198,12 @@ impl GameModeController {
             }
         }
 
-        // 4. NVAPI DRS capability status (non-fatal best-effort placeholder until NVAPI crate wired)
+        // 4. NVAPI DRS capability status (non-fatal best-effort)
+        let drs = platform_windows::check_drs_session(&opts.game_exe);
         journal.operations.push(OperationRecord {
             operation: "nvapi_drs".into(),
-            status: "unsupported".into(),
-            detail: "NVAPI DRS adapter not yet linked; skipping safely".into(),
+            status: drs.status,
+            detail: drs.detail,
         });
 
         // 5. Freeze non-whitelisted background processes
