@@ -1,120 +1,166 @@
-import React, { useEffect, useState } from 'react';
-import { Mic, Volume2, Radio, Play, RefreshCw, ShieldCheck } from 'lucide-react';
-import { tauriBridge } from '../../services/tauriBridge';
-import { AudioDeviceInfo, MumbleStatus } from '../../types/game';
+import React, { useEffect, useRef, useState } from 'react';
+import { Mic, RefreshCw, Volume2 } from 'lucide-react';
+import { RoomPanel } from './RoomPanel';
+import { readAudioPreferences, saveAudioPreferences } from '../../services/audioPreferences';
+
+type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 
 export const AudioPage: React.FC = () => {
-  const [mumble, setMumble] = useState<MumbleStatus>({ installed: false, running: false });
-  const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [input, setInput] = useState(() => readAudioPreferences().input);
+  const [output, setOutput] = useState(() => readAudioPreferences().output);
+  const [level, setLevel] = useState(0);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState('');
+  const cleanup = useRef<() => void>(() => {});
 
-  const refresh = async () => {
-    setError(null);
-    const [m, d] = await Promise.all([
-      tauriBridge.getMumbleStatus(),
-      tauriBridge.listAudioDevices(),
-    ]);
-    setMumble(m);
-    setDevices(d);
-  };
+  async function refresh() {
+    if (!navigator.mediaDevices) { setMessage('Audio device access is unavailable in this environment.'); return; }
+    try { setDevices(await navigator.mediaDevices.enumerateDevices()); }
+    catch (error) { setMessage(String(error)); }
+  }
 
   useEffect(() => {
-    refresh();
+    void refresh();
+    const media = navigator.mediaDevices;
+    media?.addEventListener('devicechange', refresh);
+    return () => { media?.removeEventListener('devicechange', refresh); cleanup.current(); };
   }, []);
 
-  const handleLaunchMumble = async () => {
-    setError(null);
+  async function enableDevices() {
+    setMessage('');
     try {
-      await tauriBridge.launchMumble();
-      setTimeout(refresh, 800);
-    } catch (e) {
-      setError(String(e));
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(track => track.stop());
+      await refresh();
+      setMessage('Microphone permission granted. Device names are available where supported.');
+    } catch (error) { setMessage(`Microphone permission failed: ${String(error)}`); }
+  }
+
+  async function startMic() {
+    setMessage('');
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: input ? { deviceId: { exact: input } } : true });
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      let frame = 0;
+      let lastUpdate = 0;
+      const measure = (time = 0) => {
+        if (time - lastUpdate < 100) { frame = requestAnimationFrame(measure); return; }
+        lastUpdate = time;
+        analyser.getByteTimeDomainData(samples);
+        const rms = Math.sqrt(samples.reduce((sum, sample) => sum + ((sample - 128) / 128) ** 2, 0) / samples.length);
+        setLevel(Math.min(100, rms * 300));
+        frame = requestAnimationFrame(measure);
+      };
+      const activeStream = stream;
+      const activeContext = context;
+      cleanup.current = () => {
+        cancelAnimationFrame(frame);
+        activeStream.getTracks().forEach(track => track.stop());
+        void activeContext.close();
+      };
+      setTesting(true);
+      frame = requestAnimationFrame(measure);
+      await refresh();
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      if (context) void context.close();
+      setMessage(`Microphone test failed: ${String(error)}`);
     }
-  };
+  }
 
+  function stopMic() {
+    cleanup.current();
+    cleanup.current = () => {};
+    setTesting(false);
+    setLevel(0);
+  }
+
+  async function testSpeaker() {
+    setMessage('');
+    let context: AudioContext | undefined;
+    let player: SinkAudio | undefined;
+    try {
+      context = new AudioContext();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const destination = context.createMediaStreamDestination();
+      oscillator.frequency.value = 440;
+      gain.gain.value = 0.06;
+      oscillator.connect(gain).connect(destination);
+      player = new Audio() as SinkAudio;
+      player.srcObject = destination.stream;
+      if (output && output !== 'default') {
+        if (!player.setSinkId) throw new Error('Output selection is unsupported in this desktop browser.');
+        await player.setSinkId(output);
+      }
+      await context.resume();
+      await player.play();
+      oscillator.start();
+      const activeContext = context;
+      const activePlayer = player;
+      setTimeout(() => {
+        oscillator.stop();
+        activePlayer.pause();
+        destination.stream.getTracks().forEach(track => track.stop());
+        void activeContext.close();
+      }, 700);
+    } catch (error) {
+      player?.pause();
+      if (context) void context.close();
+      setMessage(`Speaker test failed: ${String(error)}`);
+    }
+  }
+
+  const deviceOptions = (kind: MediaDeviceKind) => devices.filter(device => device.kind === kind && device.deviceId !== 'default');
   return (
-    <div className="p-8 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-white">Audio &amp; Voice Companion</h2>
-          <p className="text-sm text-neutral-400">
-            Windows Core Audio endpoints and Mumble VoIP companion status
-          </p>
-        </div>
-        <button
-          onClick={refresh}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-xs text-neutral-200 transition"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Refresh
-        </button>
+    <div className="space-y-6 p-6 md:p-8">
+      <header>
+        <h2 className="text-2xl font-bold text-white">Audio devices</h2>
+        <p className="mt-1 text-sm text-neutral-400">Check microphone levels and test your audio output.</p>
+      </header>
+      {message && <p role="status" className="rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">{message}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={() => void enableDevices()} className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-neutral-950">Enable device names</button>
+        <button onClick={() => void refresh()} className="flex items-center gap-2 rounded-lg border border-neutral-700 px-4 py-2 text-sm"><RefreshCw className="h-4 w-4" /> Refresh</button>
       </div>
-
-      {error && (
-        <div className="p-3 rounded-lg bg-rose-950/50 border border-rose-800/60 text-rose-300 text-xs">
-          {error}
-        </div>
-      )}
-
-      {/* Mumble Companion Card */}
-      <div className="p-6 rounded-xl border border-neutral-800 bg-neutral-900/40 flex items-center justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5">
-            <Radio className="w-5 h-5 text-cyan-400" />
-            <h3 className="font-bold text-neutral-100">Mumble Voice Companion</h3>
-            <span
-              className={`text-[11px] px-2 py-0.5 rounded-full border ${
-                mumble.running
-                  ? 'bg-emerald-950/60 border-emerald-800/50 text-emerald-400'
-                  : mumble.installed
-                  ? 'bg-neutral-800 border-neutral-700 text-neutral-300'
-                  : 'bg-neutral-900 border-neutral-800 text-neutral-500'
-              }`}
-            >
-              {mumble.running ? 'Running' : mumble.installed ? 'Installed (Idle)' : 'Not Detected'}
-            </span>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+          <h3 className="flex items-center gap-2 font-bold text-white"><Mic className="h-5 w-5 text-cyan-400" /> Microphone</h3>
+          <select aria-label="Voice microphone" value={input} disabled={testing} onChange={event => {
+            setInput(event.target.value); saveAudioPreferences({ input: event.target.value, output });
+          }}
+            className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
+            <option value="">System default</option>
+            {deviceOptions('audioinput').map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${i + 1}`}</option>)}
+          </select>
+          <div className="h-3 overflow-hidden rounded-full bg-neutral-800" role="meter" aria-label="Microphone level" aria-valuenow={Math.round(level)} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full rounded-full bg-emerald-400" style={{ width: `${level}%` }} />
           </div>
-          <p className="text-xs text-neutral-400 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <code>mumble.exe</code> is protected in <code>keep_running</code> so Game Mode never interrupts voice calls.
-          </p>
-        </div>
-
-        <button
-          onClick={handleLaunchMumble}
-          disabled={mumble.running}
-          className="flex items-center gap-2 px-4 py-2 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-neutral-950 text-xs font-bold rounded-lg transition"
-        >
-          <Play className="w-3.5 h-3.5 fill-current" />
-          {mumble.running ? 'Active' : 'Launch Mumble'}
-        </button>
+          <button onClick={() => testing ? stopMic() : void startMic()} className="rounded-lg border border-cyan-700 px-4 py-2 text-sm text-cyan-300">
+            {testing ? 'Stop microphone test' : 'Test microphone'}
+          </button>
+        </section>
+        <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+          <h3 className="flex items-center gap-2 font-bold text-white"><Volume2 className="h-5 w-5 text-cyan-400" /> Speakers</h3>
+          <select aria-label="Voice output" value={output} onChange={event => {
+            setOutput(event.target.value); saveAudioPreferences({ input, output: event.target.value });
+          }}
+            className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
+            <option value="">System default</option>
+            {deviceOptions('audiooutput').map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Speaker ${i + 1}`}</option>)}
+          </select>
+          <button onClick={() => void testSpeaker()} className="rounded-lg border border-cyan-700 px-4 py-2 text-sm text-cyan-300">Play test tone</button>
+          <p className="text-xs text-neutral-400">Selections apply to tests and new voice rooms. Output selection depends on desktop browser support.</p>
+        </section>
       </div>
-
-      {/* Windows Audio Endpoints */}
-      <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-6 space-y-4">
-        <h3 className="font-bold text-neutral-100 text-sm">Active Windows Audio Endpoints</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {devices.map((dev) => (
-            <div
-              key={dev.id || dev.name}
-              className="p-3.5 rounded-lg bg-neutral-950 border border-neutral-800 flex items-center justify-between"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {dev.flow === 'Capture' ? (
-                  <Mic className="w-4 h-4 text-purple-400 shrink-0" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-cyan-400 shrink-0" />
-                )}
-                <div className="truncate">
-                  <div className="text-xs font-semibold text-neutral-200 truncate">{dev.name}</div>
-                  <div className="text-[11px] text-neutral-500">{dev.flow}</div>
-                </div>
-              </div>
-              <span className="text-[11px] text-emerald-400 font-medium">{dev.status}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      <RoomPanel />
     </div>
   );
 };

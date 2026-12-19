@@ -1,7 +1,7 @@
 use gcc_core::GameEntry;
 use gcc_game_mode::GameModeConfig;
 use gcc_launcher::LauncherService;
-use gcc_library::{GameScanner, SteamScanner};
+use gcc_library::{scan_installed_games, GameScanner, SteamScanner};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
@@ -18,12 +18,24 @@ pub struct LaunchResult {
 
 #[tauri::command]
 pub fn list_games() -> Result<Vec<GameEntry>, String> {
-    let scanner = SteamScanner;
-    let games = scanner.scan().map_err(|e| e.to_string())?;
+    let games = scan_installed_games().map_err(|e| e.to_string())?;
     if let Ok(mut cache) = SCANNED_GAMES.lock() {
         *cache = games.clone();
     }
     Ok(games)
+}
+
+/// Hand the launch request to the installed store client.
+#[tauri::command]
+pub fn open_library_game(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let games = scan_installed_games().map_err(|e| e.to_string())?;
+    let game = games.iter().find(|game| game.id == id)
+        .ok_or_else(|| "This game is no longer installed. Refresh the library.".to_string())?;
+    let uri = game.executable_path.as_ref().ok_or("This game has no launch address.")?;
+    app.opener().open_url(uri.clone(), None::<&str>)
+        .map_err(|e| format!("Could not open the game’s store client: {e}"))
 }
 
 #[tauri::command]

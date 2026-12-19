@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Shield, Plus, Trash2, Check } from 'lucide-react';
 import { tauriBridge } from '../../services/tauriBridge';
+import { LivePerformance } from './LivePerformance';
 
 export const PerformancePage: React.FC = () => {
-  const [profile, setProfile] = useState<'Eco' | 'Balanced' | 'Performance' | 'Turbo'>('Performance');
   const [keepRunning, setKeepRunning] = useState<string[]>([]);
   const [newExe, setNewExe] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
@@ -42,28 +42,7 @@ export const PerformancePage: React.FC = () => {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {(['Eco', 'Balanced', 'Performance', 'Turbo'] as const).map((mode) => (
-          <button
-            key={mode}
-            onClick={() => setProfile(mode)}
-            className={`p-5 rounded-xl border text-left transition ${
-              profile === mode
-                ? 'border-cyan-500 bg-cyan-500/10 text-cyan-200 shadow-[0_0_15px_rgba(6,182,212,0.15)]'
-                : 'border-neutral-800 bg-neutral-900/40 text-neutral-400 hover:border-neutral-700'
-            }`}
-          >
-            <div className="font-bold text-lg mb-1">{mode}</div>
-            <p className="text-xs text-neutral-400">
-              {mode === 'Turbo'
-                ? 'Max TDP & GPU Overclock'
-                : mode === 'Performance'
-                ? 'High clocks & frame pacing'
-                : 'Power efficient'}
-            </p>
-          </button>
-        ))}
-      </div>
+      <LivePerformance />
 
       {/* Persistent keep_running Whitelist Editor */}
       <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-6 space-y-4">

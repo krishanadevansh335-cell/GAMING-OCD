@@ -16,7 +16,7 @@ export const Sidebar: React.FC = () => {
 
   const navItems = [
     { id: 'home', label: 'Home', icon: Flame },
-    { id: 'library', label: 'Library', icon: Library },
+    { id: 'library', label: 'Game Launcher', icon: Library },
     { id: 'compatibility', label: 'Compatibility', icon: Gamepad2 },
     { id: 'performance', label: 'Performance', icon: Cpu },
     { id: 'streaming', label: 'Streaming', icon: Radio },

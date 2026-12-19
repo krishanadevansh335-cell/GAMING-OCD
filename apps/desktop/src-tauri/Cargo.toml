@@ -21,6 +21,13 @@ tauri = { version = "2.0", features = [] }
 tauri-plugin-opener = "2.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
+axum = "0.8"
+tokio = { workspace = true }
+reqwest = { version = "0.13", features = ["json"] }
+uuid = { version = "1", features = ["v4"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+quircs = "0.10"
+base64 = "0.22"
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }

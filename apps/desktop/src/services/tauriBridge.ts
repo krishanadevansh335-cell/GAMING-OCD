@@ -1,4 +1,5 @@
 import { AudioDeviceInfo, Game, GameModeConfig, LaunchResult, MumbleStatus, SystemStats } from '../types/game';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 
 // Safe IPC abstraction with in-browser mock fallback
 export const tauriBridge = {
@@ -17,10 +18,9 @@ export const tauriBridge = {
   },
 
   async listGames(): Promise<Game[]> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
+    if (isTauri()) {
       return await invoke<Game[]>('list_games');
-    } catch {
+    } else {
       return [
         {
           id: 'steam_cyberpunk',
@@ -49,6 +49,15 @@ export const tauriBridge = {
       ];
     }
   },
+
+  async openLibraryGame(id: string): Promise<void> {
+    if (!isTauri()) {
+      throw new Error('Launch is available in the desktop app.');
+    }
+    await invoke('open_library_game', { id });
+  },
+
+  isDesktop: isTauri(),
 
   async launchGame(gameId: string): Promise<LaunchResult> {
     try {

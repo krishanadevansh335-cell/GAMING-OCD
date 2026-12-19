@@ -3,6 +3,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod stores;
+pub use stores::{scan_installed_games, EpicScanner, HeroicScanner};
+
 pub trait GameScanner: Send + Sync {
     fn platform(&self) -> PlatformId;
     fn scan(&self) -> Result<Vec<GameEntry>>;

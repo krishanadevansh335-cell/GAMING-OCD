@@ -6,6 +6,7 @@ import { LibraryPage } from '../pages/Library/LibraryPage';
 import { CompatibilityPage } from '../pages/Compatibility/CompatibilityPage';
 import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
+import { StreamingPage } from '../pages/Streaming/StreamingPage';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
 
 export const App: React.FC = () => {
@@ -27,6 +28,8 @@ export const App: React.FC = () => {
         return <PerformancePage />;
       case 'audio':
         return <AudioPage />;
+      case 'streaming':
+        return <StreamingPage />;
       case 'settings':
       case 'routing':
         return <SettingsPage />;
