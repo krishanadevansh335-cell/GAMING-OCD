@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { service } = vi.hoisted(() => ({ service: {
-  login: vi.fn(), register: vi.fn(), restore: vi.fn(), logout: vi.fn(), updateProfile: vi.fn(),
+  login: vi.fn(), register: vi.fn(), restore: vi.fn(), storageWarning: vi.fn(), logout: vi.fn(), updateProfile: vi.fn(),
 } }));
 vi.mock('../src/services/communicationService', () => ({ communicationService: service }));
 import { useCommunicationStore } from '../src/stores/useCommunicationStore';
@@ -10,7 +10,8 @@ const profile = { id: 'u-1', username: 'player', display_name: 'Player', created
 describe('communication account state', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useCommunicationStore.setState({ profile: null, status: 'disconnected', loading: false, error: null });
+    service.storageWarning.mockResolvedValue(null);
+    useCommunicationStore.setState({ profile: null, status: 'disconnected', loading: false, error: null, storageWarning: null });
   });
   it('stores the server profile after successful login and clears it on logout', async () => {
     service.login.mockResolvedValueOnce(profile);
@@ -30,5 +31,12 @@ describe('communication account state', () => {
     service.restore.mockResolvedValueOnce(profile);
     await useCommunicationStore.getState().restore();
     expect(useCommunicationStore.getState().profile?.username).toBe('player');
+  });
+  it('keeps the communication account optional when credential storage is unavailable', async () => {
+    service.login.mockResolvedValueOnce(profile);
+    service.storageWarning.mockResolvedValueOnce('Session will last until the app closes.');
+    await useCommunicationStore.getState().login('player', 'password');
+    expect(useCommunicationStore.getState().profile).toEqual(profile);
+    expect(useCommunicationStore.getState().storageWarning).toContain('until the app closes');
   });
 });

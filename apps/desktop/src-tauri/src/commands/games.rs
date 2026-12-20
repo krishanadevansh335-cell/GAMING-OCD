@@ -39,6 +39,20 @@ fn find_heroic() -> Option<HeroicInstallation> {
         .map(HeroicInstallation::Executable)
 }
 
+#[cfg(target_os = "windows")]
+fn find_epic_launcher() -> Option<PathBuf> {
+    let mut roots = Vec::new();
+    for variable in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+        if let Some(root) = std::env::var_os(variable) {
+            roots.push(PathBuf::from(root));
+        }
+    }
+    roots
+        .into_iter()
+        .map(|root| root.join("Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe"))
+        .find(|path| path.is_file())
+}
+
 #[cfg(target_os = "linux")]
 fn find_heroic() -> Option<HeroicInstallation> {
     if let Some(paths) = std::env::var_os("PATH") {
@@ -102,16 +116,74 @@ pub fn open_heroic_launcher() -> Result<(), String> {
     Ok(())
 }
 
-fn database_for_app(app: &tauri::AppHandle) -> Result<LocalDatabase, String> {
-    let database_path = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("Could not locate GAMING-OCD data directory: {error}"))?
-        .join("gaming-ocd.sqlite3");
-    if let Some(directory) = database_path.parent() {
-        std::fs::create_dir_all(directory)
-            .map_err(|error| format!("Could not create GAMING-OCD data directory: {error}"))?;
+#[tauri::command]
+pub fn open_epic_launcher() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let path = find_epic_launcher()
+            .ok_or("Epic Games Launcher was not found in its standard install locations.")?;
+        std::process::Command::new(&path)
+            .spawn()
+            .map_err(|error| format!("Could not open Epic Games Launcher: {error}"))?;
+        Ok(())
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Epic Games Launcher friend handoff is only available on Windows. Use Heroic on Linux and share the room code or QR.".into())
+    }
+}
+
+fn database_for_app(app: &tauri::AppHandle) -> Result<LocalDatabase, String> {
+    let local_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Could not locate GAMING-OCD local data directory: {error}"))?;
+    let database_path = local_directory.join("gaming-ocd.sqlite3");
+
+    // Preserve databases created by earlier builds that used the roaming app-data path.
+    if !database_path.exists() {
+        let legacy_path = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| format!("Could not locate legacy GAMING-OCD data directory: {error}"))?
+            .join("gaming-ocd.sqlite3");
+        if legacy_path.is_file() {
+            std::fs::create_dir_all(&local_directory).map_err(|error| {
+                format!(
+                    "Could not create GAMING-OCD local data directory {}: {error}",
+                    local_directory.display()
+                )
+            })?;
+            std::fs::copy(&legacy_path, &database_path).map_err(|error| {
+                format!(
+                    "Could not migrate the existing game database from {} to {}: {error}",
+                    legacy_path.display(),
+                    database_path.display()
+                )
+            })?;
+            for suffix in ["-wal", "-shm"] {
+                let legacy_sidecar =
+                    std::path::PathBuf::from(format!("{}{suffix}", legacy_path.display()));
+                if legacy_sidecar.is_file() {
+                    let destination =
+                        std::path::PathBuf::from(format!("{}{suffix}", database_path.display()));
+                    std::fs::copy(&legacy_sidecar, &destination).map_err(|error| {
+                        format!(
+                            "Could not migrate SQLite sidecar {}: {error}",
+                            legacy_sidecar.display()
+                        )
+                    })?;
+                }
+            }
+        }
+    }
+
+    std::fs::create_dir_all(&local_directory).map_err(|error| {
+        format!(
+            "Could not create GAMING-OCD local data directory {}: {error}",
+            local_directory.display()
+        )
+    })?;
     LocalDatabase::open(&database_path).map_err(|error| error.to_string())
 }
 

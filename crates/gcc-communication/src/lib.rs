@@ -17,7 +17,14 @@ pub struct AuthResponse {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Credentials {
+    pub email_or_username: String,
+    pub password: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Registration {
     pub username: String,
+    pub email: String,
     pub password: String,
 }
 
@@ -56,65 +63,84 @@ impl CommunicationClient {
         }
     }
 
-    pub async fn register(&self, credentials: &Credentials) -> Result<AuthResponse, String> {
+    pub async fn register(&self, credentials: &Registration) -> Result<AuthResponse, String> {
         self.auth("register", credentials).await
     }
     pub async fn login(&self, credentials: &Credentials) -> Result<AuthResponse, String> {
-        self.auth("login", credentials).await
-    }
-    async fn auth(&self, path: &str, credentials: &Credentials) -> Result<AuthResponse, String> {
-        self.http
-            .post(format!("{}/v1/auth/{path}", self.base_url))
+        let url = format!("{}/v1/auth/login", self.base_url);
+        let response = self
+            .http
+            .post(&url)
             .json(credentials)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| request_error(&url, e))?;
+        checked(response)
+            .await?
             .json()
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| format!("Invalid communication service response: {e}"))
+    }
+    async fn auth(&self, path: &str, credentials: &Registration) -> Result<AuthResponse, String> {
+        let url = format!("{}/v1/auth/{path}", self.base_url);
+        let response = self
+            .http
+            .post(&url)
+            .json(credentials)
+            .send()
+            .await
+            .map_err(|e| request_error(&url, e))?;
+        checked(response)
+            .await?
+            .json()
+            .await
+            .map_err(|e| format!("Invalid communication service response: {e}"))
     }
     pub async fn profile(&self, token: &str) -> Result<Profile, String> {
-        self.http
-            .get(format!("{}/v1/me", self.base_url))
+        let url = format!("{}/v1/me", self.base_url);
+        let response = self
+            .http
+            .get(&url)
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| request_error(&url, e))?;
+        checked(response)
+            .await?
             .json()
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| format!("Invalid communication service response: {e}"))
     }
     pub async fn update_profile(
         &self,
         token: &str,
         update: &ProfileUpdate,
     ) -> Result<Profile, String> {
-        self.http
-            .patch(format!("{}/v1/me", self.base_url))
+        let url = format!("{}/v1/me", self.base_url);
+        let response = self
+            .http
+            .patch(&url)
             .bearer_auth(token)
             .json(update)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| request_error(&url, e))?;
+        checked(response)
+            .await?
             .json()
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| format!("Invalid communication service response: {e}"))
     }
     pub async fn logout(&self, token: &str) -> Result<(), String> {
-        self.http
-            .post(format!("{}/v1/auth/logout", self.base_url))
+        let url = format!("{}/v1/auth/logout", self.base_url);
+        let response = self
+            .http
+            .post(&url)
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| request_error(&url, e))?;
+        checked(response).await?;
         Ok(())
     }
     pub fn websocket_url(&self) -> String {
@@ -125,6 +151,44 @@ impl CommunicationClient {
                 .replace("http://", "ws://")
         )
     }
+}
+
+fn request_error(url: &str, error: reqwest::Error) -> String {
+    if error.is_connect() {
+        format!(
+            "Communication service is unavailable at {url}. Start PostgreSQL and the communication server, then try again."
+        )
+    } else {
+        format!("Communication service request failed: {error}")
+    }
+}
+
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, String> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    Err(format_api_error(status, &body))
+}
+
+fn format_api_error(status: reqwest::StatusCode, body: &str) -> String {
+    let detail = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| {
+            status
+                .canonical_reason()
+                .unwrap_or("Request failed")
+                .to_owned()
+        });
+    format!("HTTP {status}: {detail}")
 }
 
 #[cfg(test)]
@@ -140,5 +204,29 @@ mod tests {
             CommunicationClient::new("https://example.test").websocket_url(),
             "wss://example.test/v1/events"
         );
+    }
+
+    #[test]
+    fn api_errors_include_the_server_validation_message() {
+        assert_eq!(
+            format_api_error(
+                reqwest::StatusCode::BAD_REQUEST,
+                r#"{"error":"Password must contain 12–128 characters."}"#
+            ),
+            "HTTP 400 Bad Request: Password must contain 12–128 characters."
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_service_error_has_local_startup_guidance() {
+        let client = CommunicationClient::new("http://127.0.0.1:9");
+        let error = client
+            .login(&Credentials {
+                email_or_username: "player".into(),
+                password: "not-a-real-password".into(),
+            })
+            .await
+            .unwrap_err();
+        assert!(error.contains("Start PostgreSQL and the communication server"));
     }
 }

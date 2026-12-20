@@ -287,90 +287,12 @@ pub fn open_steam_chat(app: tauri::AppHandle, steam_id: String) -> Result<(), St
         .map_err(|e| e.to_string())
 }
 
-#[derive(Deserialize)]
-struct FriendList {
-    friends: Vec<SteamFriendId>,
-}
-#[derive(Deserialize)]
-struct SteamFriendId {
-    steamid: String,
-}
-#[derive(Deserialize, Serialize)]
-pub struct SteamFriend {
-    steamid: String,
-    personaname: String,
-}
-
 #[tauri::command]
-pub async fn list_steam_friends(
-    api_key: String,
-    steam_id: String,
-) -> Result<Vec<SteamFriend>, String> {
-    if api_key.trim().is_empty()
-        || steam_id.len() != 17
-        || !steam_id.bytes().all(|c| c.is_ascii_digit())
-    {
-        return Err("Enter a Steam Web API key and your 17-digit Steam ID.".into());
-    }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| "Could not initialize Steam connection.")?;
-    let mut url = reqwest::Url::parse("https://api.steampowered.com/ISteamUser/GetFriendList/v1/")
-        .map_err(|_| "Invalid Steam endpoint.")?;
-    url.query_pairs_mut()
-        .append_pair("key", api_key.trim())
-        .append_pair("steamid", &steam_id)
-        .append_pair("relationship", "friend");
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| "Could not reach Steam.")?;
-    if !response.status().is_success() {
-        return Err("Steam could not return friends. Check the key and profile visibility.".into());
-    }
-    let data: Value = response
-        .json()
-        .await
-        .map_err(|_| "Invalid Steam response.")?;
-    let list: FriendList = serde_json::from_value(data["friendslist"].clone())
-        .map_err(|_| "Steam did not return a visible friends list.")?;
-    let mut friends = Vec::new();
-    for batch in list.friends.chunks(100) {
-        let ids = batch
-            .iter()
-            .map(|f| f.steamid.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
-        let mut url =
-            reqwest::Url::parse("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/")
-                .map_err(|_| "Invalid Steam endpoint.")?;
-        url.query_pairs_mut()
-            .append_pair("key", api_key.trim())
-            .append_pair("steamids", &ids);
-        let response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| "Could not reach Steam.")?;
-        if !response.status().is_success() {
-            return Err("Could not load Steam friend names.".into());
-        }
-        let data: Value = response
-            .json()
-            .await
-            .map_err(|_| "Invalid Steam response.")?;
-        let players: Vec<SteamFriend> = serde_json::from_value(data["response"]["players"].clone())
-            .map_err(|_| "Invalid Steam friend response.")?;
-        friends.extend(players);
-    }
-    friends.sort_by(|a, b| {
-        a.personaname
-            .to_lowercase()
-            .cmp(&b.personaname.to_lowercase())
-    });
-    Ok(friends)
+pub fn open_steam_friends(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url("steam://open/friends", None::<&str>)
+        .map_err(|error| format!("Could not open Steam friends: {error}"))
 }
 
 #[cfg(test)]

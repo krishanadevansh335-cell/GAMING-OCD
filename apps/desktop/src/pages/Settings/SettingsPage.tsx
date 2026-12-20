@@ -1,12 +1,44 @@
-import React from 'react';
-import { HardDrive, ShieldAlert } from 'lucide-react';
+import React, { useState } from 'react';
+import { HardDrive, ShieldAlert, UserRound } from 'lucide-react';
+import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
 
-export const SettingsPage: React.FC = () => (
-  <div className="gcc-content-page gcc-settings-page">
+export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
+  const username = useLocalProfileStore(state => state.username);
+  const saveUsername = useLocalProfileStore(state => state.saveUsername);
+  const [draft, setDraft] = useState(username);
+  const [notice, setNotice] = useState('');
+
+  return <div className="gcc-content-page gcc-settings-page">
     <header className="gcc-page-header">
       <h2 className="text-2xl font-bold tracking-tight text-white">Settings</h2>
-      <p className="text-sm text-neutral-400">System integration availability</p>
+      <p className="text-sm text-neutral-400">Local profile and connected services</p>
     </header>
+
+    <section className="mb-5 max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
+      <div className="flex items-center gap-3">
+        <UserRound className="h-6 w-6 text-emerald-400" />
+        <h3 className="font-bold text-neutral-100">Local profile</h3>
+        <span className="ml-auto rounded-full border border-emerald-800/60 bg-emerald-950/40 px-3 py-1 text-xs font-semibold text-emerald-300">This device</span>
+      </div>
+      <p className="mt-3 text-sm text-neutral-400">Choose a username for this installation. No email, password, or online account is needed.</p>
+      <form className="mt-4 flex flex-wrap gap-2" onSubmit={event => {
+        event.preventDefault();
+        const error = saveUsername(draft);
+        setNotice(error ?? 'Local username saved on this device.');
+      }}>
+        <input aria-label="Local username" autoComplete="nickname" minLength={3} maxLength={32} value={draft}
+          onChange={event => setDraft(event.target.value)} placeholder="Your local username"
+          className="min-w-[220px] flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-white" />
+        <button className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-neutral-950">Save local name</button>
+      </form>
+      {notice && <p role="status" className="mt-2 text-xs text-neutral-400">{notice}</p>}
+    </section>
+
+    <section className="mb-5 max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
+      <h3 className="font-bold text-neutral-100">Online communication account</h3>
+      <p className="mt-3 text-sm text-neutral-400">Optional. Use your email and password for your online GCC profile and communication. Your local game library stays on this device. GCC does not need your Steam or Epic password to open those clients.</p>
+      {onConnectAccount && <button onClick={onConnectAccount} className="mt-4 rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-300">Sign in or create online account</button>}
+    </section>
 
     <section className="max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
       <div className="flex items-center gap-3">
@@ -19,5 +51,5 @@ export const SettingsPage: React.FC = () => (
         GCC has no verified, non-destructive boot manager integration on this system. OS handoff controls will be available after that integration is implemented and validated.
       </p>
     </section>
-  </div>
-);
+  </div>;
+};

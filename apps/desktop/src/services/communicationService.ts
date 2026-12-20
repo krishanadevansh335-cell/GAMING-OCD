@@ -8,9 +8,10 @@ const call = <T>(name: string, args?: Record<string, unknown>) => {
   return invoke<T>(name, args);
 };
 export const communicationService = {
-  register: (username: string, password: string) => call<CommunicationProfile>('communication_register', { username, password }),
-  login: (username: string, password: string) => call<CommunicationProfile>('communication_login', { username, password }),
+  register: (username: string, email: string, password: string) => call<CommunicationProfile>('communication_register', { username, email, password }),
+  login: (emailOrUsername: string, password: string) => call<CommunicationProfile>('communication_login', { emailOrUsername, password }),
   restore: () => call<CommunicationProfile | null>('communication_restore_session'),
+  storageWarning: () => call<string | null>('communication_storage_warning'),
   logout: () => call<void>('communication_logout'),
   updateProfile: (displayName: string) => call<CommunicationProfile>('communication_update_profile', { displayName }),
   connectionStatus: () => call<CommunicationStatus>('communication_connection_status'),

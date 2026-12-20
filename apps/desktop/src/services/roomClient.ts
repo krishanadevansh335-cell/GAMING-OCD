@@ -219,7 +219,8 @@ export class RoomClient {
 
 export const roomCommands = {
   openSteamChat: (steamId: string) => call<void>('open_steam_chat', { steamId }),
-  steamFriends: (apiKey: string, steamId: string) => call<{ steamid: string; personaname: string }[]>('list_steam_friends', { apiKey, steamId }),
+  openSteamFriends: () => call<void>('open_steam_friends', {}),
+  openEpicLauncher: () => call<void>('open_epic_launcher', {}),
   invite: (endpoint: string, room: string) => call<{ code: string; qr: string }>('make_room_invite', { endpoint, room }),
   readQr: (width: number, height: number, grayscale: number[]) => call<string>('read_room_qr', { width, height, grayscale }),
   suggestedAddress: () => call<string>('suggested_room_address', {}),

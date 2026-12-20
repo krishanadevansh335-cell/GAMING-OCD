@@ -15,7 +15,7 @@ use axum::{
 };
 use chrono::{DateTime, Duration, Utc};
 use gcc_communication::{
-    AuthResponse, ClientEvent, Credentials, Profile, ProfileUpdate, ServerEvent,
+    AuthResponse, ClientEvent, Credentials, Profile, ProfileUpdate, Registration, ServerEvent,
 };
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
@@ -82,7 +82,7 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn validate_credentials(c: &Credentials) -> ApiResult<()> {
+fn validate_credentials(c: &Registration) -> ApiResult<()> {
     let u = c.username.trim();
     if !(3..=32).contains(&u.len())
         || !u
@@ -101,6 +101,26 @@ fn validate_credentials(c: &Credentials) -> ApiResult<()> {
         ));
     }
     Ok(())
+}
+fn validate_email(email: &str) -> ApiResult<String> {
+    let value = email.trim().to_ascii_lowercase();
+    let valid = value.len() <= 254
+        && value.matches('@').count() == 1
+        && value.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !value.chars().any(char::is_whitespace)
+        });
+    if !valid {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Enter a valid email address.",
+        ));
+    }
+    Ok(value)
 }
 fn token_hash(t: &str) -> Vec<u8> {
     Sha256::digest(t.as_bytes()).to_vec()
@@ -147,9 +167,10 @@ async fn auth_response(db: &PgPool, user_id: Uuid) -> ApiResult<Json<AuthRespons
 }
 async fn register(
     State(s): State<AppState>,
-    Json(c): Json<Credentials>,
+    Json(c): Json<Registration>,
 ) -> ApiResult<(StatusCode, Json<AuthResponse>)> {
     validate_credentials(&c)?;
+    let email = validate_email(&c.email)?;
     let username = c.username.trim().to_ascii_lowercase();
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
@@ -166,14 +187,19 @@ async fn register(
         s.db.begin()
             .await
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?;
-    let result = sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3)")
-        .bind(id)
-        .bind(&username)
-        .bind(hash)
-        .execute(&mut *tx)
-        .await;
+    let result =
+        sqlx::query("INSERT INTO users(id,username,email,password_hash) VALUES($1,$2,$3,$4)")
+            .bind(id)
+            .bind(&username)
+            .bind(email)
+            .bind(hash)
+            .execute(&mut *tx)
+            .await;
     if result.is_err() {
-        return Err(ApiError(StatusCode::CONFLICT, "Username is unavailable."));
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Username or email is already in use.",
+        ));
     }
     sqlx::query("INSERT INTO profiles(user_id,display_name) VALUES($1,$2)")
         .bind(id)
@@ -195,14 +221,15 @@ async fn login(
     State(s): State<AppState>,
     Json(c): Json<Credentials>,
 ) -> ApiResult<Json<AuthResponse>> {
-    if c.password.len() > 128 {
+    if c.password.len() > 128 || c.email_or_username.trim().len() > 254 {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
         ));
     }
-    let row = sqlx::query("SELECT id,password_hash,disabled_at FROM users WHERE username=$1")
-        .bind(c.username.trim().to_ascii_lowercase())
+    let identity = c.email_or_username.trim().to_ascii_lowercase();
+    let row = sqlx::query("SELECT id,password_hash,disabled_at FROM users WHERE lower(username)=$1 OR lower(email)=$1")
+        .bind(identity)
         .fetch_optional(&s.db)
         .await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?
@@ -388,26 +415,32 @@ mod tests {
 
     #[test]
     fn credentials_are_validated_at_the_api_boundary() {
-        assert!(validate_credentials(&Credentials {
+        assert!(validate_credentials(&Registration {
             username: "player_1".into(),
+            email: "player@example.com".into(),
             password: "long-enough-password".into()
         })
         .is_ok());
-        assert!(validate_credentials(&Credentials {
+        assert!(validate_credentials(&Registration {
             username: "x".into(),
+            email: "player@example.com".into(),
             password: "long-enough-password".into()
         })
         .is_err());
-        assert!(validate_credentials(&Credentials {
+        assert!(validate_credentials(&Registration {
             username: "player".into(),
+            email: "player@example.com".into(),
             password: "short".into()
         })
         .is_err());
-        assert!(validate_credentials(&Credentials {
+        assert!(validate_credentials(&Registration {
             username: "bad name".into(),
+            email: "player@example.com".into(),
             password: "long-enough-password".into()
         })
         .is_err());
+        assert!(validate_email("player@example.com").is_ok());
+        assert!(validate_email("not-an-email").is_err());
     }
 
     #[test]
@@ -438,12 +471,12 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database via TEST_DATABASE_URL"]
     async fn registration_login_profile_and_logout_round_trip() {
+        use futures_util::{SinkExt, StreamExt};
         use tower::ServiceExt;
-        let Ok(database_url) = env::var("TEST_DATABASE_URL") else {
-            eprintln!("skipping PostgreSQL auth round-trip: set TEST_DATABASE_URL to an isolated test database");
-            return;
-        };
+        let database_url = env::var("TEST_DATABASE_URL")
+            .expect("set TEST_DATABASE_URL to an isolated test database");
         let db = PgPool::connect(&database_url).await.unwrap();
         sqlx::migrate!().run(&db).await.unwrap();
         let (presence, _) = broadcast::channel(16);
@@ -452,6 +485,7 @@ mod tests {
             presence,
         });
         let username = format!("t_{}", &Uuid::new_v4().simple().to_string()[..20]);
+        let email = format!("{username}@example.test");
         let password = "Correct-Horse-42-Orange";
         let response = app
             .clone()
@@ -461,7 +495,8 @@ mod tests {
                     .uri("/v1/auth/register")
                     .header("content-type", "application/json")
                     .body(axum::body::Body::from(
-                        serde_json::json!({"username":username,"password":password}).to_string(),
+                        serde_json::json!({"username":username,"email":email,"password":password})
+                            .to_string(),
                     ))
                     .unwrap(),
             )
@@ -486,6 +521,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+
+        let (presence, _) = broadcast::channel(16);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let websocket_db = db.clone();
+        tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                build_router(AppState {
+                    db: websocket_db,
+                    presence,
+                }),
+            )
+            .await;
+        });
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/v1/events"))
+            .await
+            .unwrap();
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                serde_json::to_string(&ClientEvent::Authenticate {
+                    token: registered.token.clone(),
+                })
+                .unwrap()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        let auth_reply = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        assert!(matches!(
+            serde_json::from_str::<ServerEvent>(&auth_reply).unwrap(),
+            ServerEvent::Authenticated { .. }
+        ));
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                serde_json::to_string(&ClientEvent::Heartbeat)
+                    .unwrap()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let heartbeat_acknowledged =
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while let Some(Ok(message)) = socket.next().await {
+                    if let Ok(ServerEvent::HeartbeatAck) = serde_json::from_str::<ServerEvent>(
+                        &message.into_text().unwrap_or_default(),
+                    ) {
+                        return true;
+                    }
+                }
+                false
+            })
+            .await
+            .unwrap();
+        assert!(heartbeat_acknowledged);
+
         let response = app
             .clone()
             .oneshot(
@@ -534,7 +631,8 @@ mod tests {
                     .uri("/v1/auth/login")
                     .header("content-type", "application/json")
                     .body(axum::body::Body::from(
-                        serde_json::json!({"username":username,"password":password}).to_string(),
+                        serde_json::json!({"email_or_username":email,"password":password})
+                            .to_string(),
                     ))
                     .unwrap(),
             )
@@ -583,7 +681,8 @@ mod tests {
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 1);
+        assert_eq!(migrations.len(), 2);
         assert_eq!(migrations[0].version, 1);
+        assert_eq!(migrations[1].version, 2);
     }
 }

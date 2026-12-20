@@ -192,7 +192,9 @@
 }
 .gcc-footer span:first-child { display: flex; align-items: center; gap: 8px; }
 .gcc-account-gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at 50% 0%, #173027 0%, #0a0e0c 55%); color: #eef4f0; }
+.gcc-account-overlay { position: fixed; z-index: 1000; inset: 0; min-height: 0; overflow: auto; background: #050806c9; backdrop-filter: blur(8px); }
 .gcc-account-card { width: min(100%, 420px); display: grid; gap: 16px; padding: 32px; border: 1px solid var(--gcc-border); border-radius: 16px; background: #101513; box-shadow: 0 28px 90px #0008; }
+.gcc-account-close { justify-self: end; width: 28px; height: 28px; margin: -16px -16px -4px 0; border: 1px solid var(--gcc-border); border-radius: 7px; color: #c8d1cb; background: #090d0b; font-size: 20px; cursor: pointer; }
 .gcc-account-card h1 { margin: 0; font-size: 26px; }
 .gcc-account-card > p { margin: 0; }
 .gcc-account-card label { display: grid; gap: 7px; color: #c8d1cb; font-size: 12px; }
@@ -202,6 +204,7 @@
 .gcc-primary-button:disabled { opacity: .65; cursor: wait; }
 .gcc-link-button { border: 0; background: transparent; color: #58d69a; cursor: pointer; }
 .gcc-account-error { color: #ff9386; font-size: 12px; overflow-wrap: anywhere; }
+.gcc-communication-warning { margin: 0 0 14px; padding: 10px 12px; border: 1px solid #7b6338; border-radius: 8px; background: #211b10; color: #efc77e; font-size: 12px; overflow-wrap: anywhere; }
 .gcc-account-chip { display: flex; align-items: center; gap: 8px; color: #c8d1cb; font-size: 12px; white-space: nowrap; }
 .gcc-account-control { position: relative; }
 .gcc-account-chip { border: 1px solid var(--gcc-border); border-radius: 7px; padding: 6px 9px; }

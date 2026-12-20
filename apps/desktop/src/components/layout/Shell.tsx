@@ -5,16 +5,19 @@ import { useGameStore } from '../../stores/useGameStore';
 import { useRoomStore } from '../../stores/useRoomStore';
 import { useRecordingStore } from '../../stores/useRecordingStore';
 import { useCommunicationStore } from '../../stores/useCommunicationStore';
+import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, onConnectAccount }: { children: ReactNode; onConnectAccount?: () => void }) {
   const { activeTab, setActiveTab } = useGameStore();
   const connected = useRoomStore(s => s.connected);
   const recording = useRecordingStore(s => s.recording);
   const profile = useCommunicationStore(s => s.profile);
+  const localUsername = useLocalProfileStore(s => s.username);
   const communicationStatus = useCommunicationStore(s => s.status);
   const logout = useCommunicationStore(s => s.logout);
   const updateProfile = useCommunicationStore(s => s.updateProfile);
   const profileError = useCommunicationStore(s => s.error);
+  const storageWarning = useCommunicationStore(s => s.storageWarning);
   const accountLoading = useCommunicationStore(s => s.loading);
   const [pinned, setPinned] = useState(() => {
     try { return localStorage.getItem('gcc.sidebar.pinned') !== 'false'; } catch { return true; }
@@ -74,7 +77,7 @@ export function Shell({ children }: { children: ReactNode }) {
               )) : <p>No matching pages</p>}
             </div>}
           </div>
-          <div className="gcc-topbar-actions">{profile && <div className="gcc-account-control">
+          <div className="gcc-topbar-actions">{!profile && <button className="gcc-account-chip" onClick={() => navigate('settings')} title="Local-only profile">{localUsername || 'Set local username'} · Local</button>}{!profile && onConnectAccount && <button className="gcc-account-chip" onClick={onConnectAccount}>Online sync</button>}{profile && <div className="gcc-account-control">
             <button className="gcc-account-chip" onClick={() => { setDisplayName(profile.display_name); setAccountOpen(value => !value); }} title={`Communication ${communicationStatus}`}>
               <span className={`gcc-status-dot ${communicationStatus === 'connected' ? '' : 'gcc-status-idle'}`} />{profile.display_name}
             </button>
@@ -89,7 +92,10 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="gcc-main gcc-scroll">
-          <div className="gcc-page">{children}</div>
+          <div className="gcc-page">
+            {profile && storageWarning && <div className="gcc-communication-warning" role="status">{storageWarning}</div>}
+            {children}
+          </div>
         </main>
         <footer className="gcc-footer">
           <span><i className="gcc-status-dot" /> GAMING-OCD <b>·</b> Forest Crimson</span>

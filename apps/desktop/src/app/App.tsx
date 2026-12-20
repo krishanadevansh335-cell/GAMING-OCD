@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Shell } from '../components/layout/Shell';
 import { useGameStore } from '../stores/useGameStore';
 import { HomePage } from '../pages/Home/HomePage';
@@ -16,9 +16,9 @@ import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
 
 export const App: React.FC = () => {
+  const [accountGateOpen, setAccountGateOpen] = useState(false);
   const { activeTab, loadGames } = useGameStore();
   const account = useCommunicationStore(s => s.profile);
-  const accountLoading = useCommunicationStore(s => s.loading);
   const restoreAccount = useCommunicationStore(s => s.restore);
   const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
 
@@ -70,14 +70,17 @@ export const App: React.FC = () => {
       case 'streaming':
         return <StreamingPage />;
       case 'settings':
-        return <SettingsPage />;
+        return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       default:
         return <LibraryPage />;
     }
   };
 
-  if (isTauri() && accountLoading && !account) return <div className="gcc-account-gate"><p>Restoring secure session…</p></div>;
-  if (isTauri() && !account) return <AccountGate />;
-  return <Shell>{renderActiveTab()}</Shell>;
+  return <>
+    <Shell onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+      {renderActiveTab()}
+    </Shell>
+    {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
+  </>;
 };
 export default App;

@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Headphones, Mic, MicOff, MonitorUp, PhoneOff, QrCode, Users, VolumeX } from 'lucide-react';
 import { useRoomStore } from '../../stores/useRoomStore';
+import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
 import { roomCommands } from '../../services/roomClient';
 
 export function RoomPanel() {
   const room = useRoomStore();
-  const [name, setName] = useState('Player');
+  const localUsername = useLocalProfileStore(state => state.username);
+  const [name, setName] = useState(() => localUsername || 'Player');
   const [address, setAddress] = useState('http://127.0.0.1:47831');
   const [code, setCode] = useState('');
   const [steamId, setSteamId] = useState('');
-  const [ownSteamId, setOwnSteamId] = useState('');
-  const [steamKey, setSteamKey] = useState('');
-  const [friends, setFriends] = useState<{ steamid: string; personaname: string }[]>([]);
-  const [loadingFriends, setLoadingFriends] = useState(false);
   const [notice, setNotice] = useState('');
   const [showQr, setShowQr] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -57,16 +55,6 @@ export function RoomPanel() {
       await roomCommands.openSteamChat(steamId.trim());
       setNotice('Steam chat requested. Paste the room code into the chat.');
     } catch (error) { setNotice(String(error)); }
-  }
-
-  async function loadFriends() {
-    setLoadingFriends(true);
-    try {
-      setFriends(await roomCommands.steamFriends(steamKey.trim(), ownSteamId.trim()));
-      setSteamKey('');
-      setNotice('Steam friends loaded.');
-    } catch (error) { setNotice(String(error)); }
-    finally { setLoadingFriends(false); }
   }
 
   return (
@@ -126,16 +114,13 @@ export function RoomPanel() {
               <button disabled={!/^\d{17}$/.test(steamId.trim())} onClick={() => void inviteSteam()} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm disabled:opacity-40">Copy and open Steam chat</button>
             </div>
             <details className="rounded-lg border border-neutral-800 p-3">
-              <summary className="cursor-pointer text-sm font-semibold text-neutral-300">Choose from Steam friends</summary>
-              <div className="mt-3 space-y-2">
-                <p className="text-xs text-neutral-400">Enter your Steam ID and Web API key to load a visible friends list. The key is used for this request and is not saved.</p>
-                <input value={ownSteamId} onChange={e => setOwnSteamId(e.target.value)} placeholder="Your 17-digit Steam ID" className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm" />
-                <input type="password" autoComplete="off" value={steamKey} onChange={e => setSteamKey(e.target.value)} placeholder="Steam Web API key" className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm" />
-                <button disabled={loadingFriends || !steamKey.trim() || !/^\d{17}$/.test(ownSteamId.trim())} onClick={() => void loadFriends()} className="rounded-lg border border-cyan-700 px-3 py-2 text-sm text-cyan-300 disabled:opacity-50">Load friends</button>
-                {friends.length > 0 && <select aria-label="Choose Steam friend" value={steamId} onChange={e => setSteamId(e.target.value)} className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
-                  <option value="">Select a friend</option>
-                  {friends.map(friend => <option key={friend.steamid} value={friend.steamid}>{friend.personaname}</option>)}
-                </select>}
+              <summary className="cursor-pointer text-sm font-semibold text-neutral-300">Invite from Steam or Epic</summary>
+              <div className="mt-3 space-y-3">
+                <p className="text-xs text-neutral-400">GCC never asks for Steam or Epic passwords. Open the client where you are already signed in, choose a friend, and send the room code. Automatic friend-list import needs a platform-approved integration and is not enabled yet.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => void roomCommands.openSteamFriends().then(() => setNotice('Steam friends opened. Copy the room code and send it in Steam chat.')).catch(error => setNotice(String(error)))} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm">Open Steam friends</button>
+                  <button onClick={() => void roomCommands.openEpicLauncher().then(() => setNotice('Epic Games Launcher opened. Copy the room code and send it to your friend.')).catch(error => setNotice(String(error)))} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm">Open Epic Games Launcher</button>
+                </div>
               </div>
             </details>
           </div>}

@@ -140,6 +140,31 @@ impl SteamScanner {
                     return Some(p);
                 }
             }
+
+            // Custom Steam installs are common. In sandboxed desktop environments the
+            // registry lookup can be denied, so discover the launcher path from an
+            // installed app manifest in a Steam library on the local drives.
+            for drive in ['C', 'D', 'E', 'F'] {
+                let drive_root = PathBuf::from(format!("{drive}:\\"));
+                if drive_root.join("Steam.exe").is_file() {
+                    return Some(drive_root);
+                }
+                let Ok(entries) = fs::read_dir(&drive_root) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let candidate = entry.path();
+                    if !candidate.is_dir() {
+                        continue;
+                    }
+                    if candidate.join("Steam.exe").is_file() {
+                        return Some(candidate);
+                    }
+                    if let Some(root) = Self::root_from_library_manifest(&candidate) {
+                        return Some(root);
+                    }
+                }
+            }
         }
 
         #[cfg(not(target_os = "windows"))]
@@ -158,6 +183,41 @@ impl SteamScanner {
             }
         }
 
+        None
+    }
+
+    #[cfg(target_os = "windows")]
+    fn root_from_library_manifest(library_root: &Path) -> Option<PathBuf> {
+        let steamapps = library_root.join("steamapps");
+        let entries = fs::read_dir(steamapps).ok()?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_manifest = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("appmanifest_")
+                        && path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("acf"))
+                });
+            if !is_manifest {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(path) else {
+                continue;
+            };
+            for line in content.lines() {
+                if let Some((key, value)) = Self::parse_vdf_kv(line) {
+                    if key.eq_ignore_ascii_case("LauncherPath") {
+                        let launcher = PathBuf::from(value.replace("\\\\", "\\"));
+                        if launcher.is_file() {
+                            return launcher.parent().map(Path::to_path_buf);
+                        }
+                    }
+                }
+            }
+        }
         None
     }
 
@@ -635,6 +695,31 @@ mod provider_tests {
         fs::create_dir(&unreadable_manifest).unwrap();
         assert!(SteamScanner::parse_appmanifest(&unreadable_manifest, &steamapps).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn steam_library_manifest_recovers_a_custom_launcher_path() {
+        let fixture =
+            std::env::temp_dir().join(format!("gcc-steam-root-fixture-{}", uuid::Uuid::new_v4()));
+        let launcher_root = fixture.join("Custom Steam");
+        let library_root = fixture.join("SteamLibrary");
+        let steamapps = library_root.join("steamapps");
+        fs::create_dir_all(&launcher_root).unwrap();
+        fs::create_dir_all(&steamapps).unwrap();
+        let launcher = launcher_root.join("Steam.exe");
+        fs::write(&launcher, b"fixture").unwrap();
+        let escaped_path = launcher.to_string_lossy().replace('\\', "\\\\");
+        fs::write(
+            steamapps.join("appmanifest_1172470.acf"),
+            format!("\"LauncherPath\" \"{escaped_path}\""),
+        )
+        .unwrap();
+        assert_eq!(
+            SteamScanner::root_from_library_manifest(&library_root),
+            Some(launcher_root)
+        );
+        fs::remove_dir_all(fixture).unwrap();
     }
 
     #[test]
