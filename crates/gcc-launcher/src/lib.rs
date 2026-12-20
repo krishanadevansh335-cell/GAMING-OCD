@@ -1,11 +1,24 @@
-use gcc_core::{GameEntry, GccError, Result};
-use gcc_game_mode::{ActiveGameModeSession, GameModeController};
-use gcc_library::discover_game_executables;
+use gcc_core::{
+    GameEntry, GccError, LaunchAction, LaunchOutcome, LaunchRequest, ProcessIdentity, ProviderId,
+    Result,
+};
+use gcc_game_mode::GameModeController;
 use std::path::Path;
-use std::time::Duration;
+use std::process::{Child, Command};
 
 pub struct LauncherService {
+    /// Kept for the existing Game Mode settings screen. Launching does not start
+    /// a Game Mode session until process suspension has passed its safety gate.
     pub game_mode: GameModeController,
+}
+
+pub enum LaunchExecution {
+    Started {
+        outcome: LaunchOutcome,
+        child: Child,
+    },
+    HandedOff(LaunchOutcome),
+    Unsupported(LaunchOutcome),
 }
 
 impl Default for LauncherService {
@@ -21,94 +34,322 @@ impl LauncherService {
         }
     }
 
-    /// Launches a scanned `GameEntry` (either via `steam://rungameid/...` URI or direct `.exe`),
-    /// resolves the real running game PID and executable from its `install_directory`,
-    /// freezes non-whitelisted background processes while keeping `keep_running` (Discord, Steam, etc.)
-    /// alive, and arms the handoff-aware PID watcher to auto-resume on exit.
-    pub fn launch(&mut self, game: &GameEntry) -> Result<(u32, Option<ActiveGameModeSession>)> {
-        let exec = game.executable_path.as_ref().ok_or_else(|| {
-            GccError::Launch(format!(
-                "Executable path is not configured for game: {}",
+    pub fn launch<F>(
+        &self,
+        game: &GameEntry,
+        request: &LaunchRequest,
+        handoff: F,
+    ) -> Result<LaunchExecution>
+    where
+        F: FnOnce(&str) -> std::result::Result<(), String>,
+    {
+        if request.game_id != game.id {
+            return Err(GccError::Launch(
+                "Launch request game identity does not match the selected game.".into(),
+            ));
+        }
+        if !game.is_installed {
+            return Err(GccError::Launch(format!(
+                "{} is not currently installed.",
                 game.title
-            ))
-        })?;
+            )));
+        }
 
-        let candidate_exes = game
-            .install_directory
-            .as_deref()
-            .map(|dir| discover_game_executables(Path::new(dir)))
-            .unwrap_or_default();
+        match &game.launch_action {
+            LaunchAction::Executable { path } => {
+                validate_arguments(&game.launch_arguments, &request.arguments)?;
+                let executable = Path::new(path);
+                if !executable.is_file() {
+                    return Err(GccError::Launch(format!(
+                        "The installed executable for {} was not found: {path}",
+                        game.title
+                    )));
+                }
+                let mut command = Command::new(executable);
+                command
+                    .args(&game.launch_arguments)
+                    .args(&request.arguments);
+                let child = command.spawn().map_err(|error| {
+                    GccError::Launch(format!("Could not start {}: {error}", game.title))
+                })?;
+                let pid = child.id();
+                if pid == 0 {
+                    return Err(GccError::Launch(
+                        "The operating system returned an invalid process identity.".into(),
+                    ));
+                }
+                let outcome = LaunchOutcome::Running {
+                    game_id: game.id.clone(),
+                    game_title: game.title.clone(),
+                    process: ProcessIdentity {
+                        pid,
+                        launch_token: request.launch_token,
+                    },
+                    session_id: request.launch_token,
+                    tracking_error: None,
+                };
+                Ok(LaunchExecution::Started { outcome, child })
+            }
+            LaunchAction::StoreUri { uri } => {
+                if !game.launch_arguments.is_empty() || !request.arguments.is_empty() {
+                    return Ok(LaunchExecution::Unsupported(LaunchOutcome::Failed {
+                        game_id: game.id.clone(),
+                        game_title: Some(game.title.clone()),
+                        reason: "This store handoff does not support direct process arguments."
+                            .into(),
+                    }));
+                }
+                let install_directory = game.install_directory.as_deref().ok_or_else(|| {
+                    GccError::Launch(format!(
+                        "Install directory is not configured for {}.",
+                        game.title
+                    ))
+                })?;
+                if !Path::new(install_directory).is_dir() {
+                    return Err(GccError::Launch(format!(
+                        "The installation directory for {} was not found: {install_directory}",
+                        game.title
+                    )));
+                }
+                validate_store_uri(game.provider_game_id.provider, uri)?;
+                handoff(uri).map_err(GccError::Launch)?;
+                Ok(LaunchExecution::HandedOff(LaunchOutcome::ClientHandoff {
+                    game_id: game.id.clone(),
+                    game_title: game.title.clone(),
+                    provider: game.provider_game_id.provider,
+                }))
+            }
+            LaunchAction::Unsupported { reason } => {
+                Ok(LaunchExecution::Unsupported(LaunchOutcome::Failed {
+                    game_id: game.id.clone(),
+                    game_title: Some(game.title.clone()),
+                    reason: reason.clone(),
+                }))
+            }
+        }
+    }
+}
 
-        if exec.starts_with("steam://") {
-            self.launch_steam_uri(exec, &game.title, candidate_exes)
-        } else {
-            self.launch_direct_exe(exec, &game.launch_arguments, &game.title, candidate_exes)
+fn validate_arguments(configured: &[String], request: &[String]) -> Result<()> {
+    let arguments = configured.iter().chain(request.iter());
+    if configured.len() + request.len() > 128
+        || arguments
+            .clone()
+            .any(|argument| argument.len() > 4096 || argument.contains('\0'))
+        || arguments.map(String::len).sum::<usize>() > 32 * 1024
+    {
+        return Err(GccError::Launch(
+            "Launch arguments exceed supported size limits or contain a null byte.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_store_uri(provider: ProviderId, uri: &str) -> Result<()> {
+    if uri.chars().any(char::is_control) {
+        return Err(GccError::Launch(
+            "Store launch address contains invalid control characters.".into(),
+        ));
+    }
+    let valid = match provider {
+        ProviderId::Steam => uri.starts_with("steam://"),
+        ProviderId::Epic => uri.starts_with("com.epicgames.launcher://apps/"),
+        ProviderId::Heroic => uri.starts_with("heroic://launch?"),
+        ProviderId::Manual => false,
+    };
+    if !valid {
+        return Err(GccError::Launch(format!(
+            "Store launch address is not valid for provider {}.",
+            provider.as_str()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gcc_core::{ExecutionTarget, GameId, GameMetadata, PlatformId, ProviderGameId};
+    use uuid::Uuid;
+
+    fn game(action: LaunchAction) -> GameEntry {
+        let provider_game_id = ProviderGameId::new(ProviderId::Manual, "test");
+        GameEntry {
+            id: GameId::for_provider_game(&provider_game_id),
+            provider_game_id,
+            title: "Test Game".into(),
+            platform: PlatformId::Manual,
+            launcher: None,
+            launch_action: action,
+            install_directory: None,
+            launch_arguments: vec!["--base".into()],
+            target: ExecutionTarget::Unknown,
+            is_favorite: false,
+            is_installed: true,
+            legacy_ids: vec![],
+            metadata: GameMetadata::default(),
         }
     }
 
-    fn launch_steam_uri(
-        &mut self,
-        uri: &str,
-        title: &str,
-        candidate_exes: Vec<String>,
-    ) -> Result<(u32, Option<ActiveGameModeSession>)> {
-        #[cfg(target_os = "windows")]
-        {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", uri])
-                .spawn()
-                .map_err(|e| GccError::Launch(format!("Failed to invoke Steam URI {}: {}", uri, e)))?;
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        {
-            std::process::Command::new("xdg-open")
-                .arg(uri)
-                .spawn()
-                .map_err(|e| GccError::Launch(format!("Failed to invoke Steam URI {}: {}", uri, e)))?;
-        }
-
-        // Wait up to 45s for Steam/anticheat to start a real game executable from install_directory
-        if let Some((real_pid, real_exe)) = self
-            .game_mode
-            .wait_for_game_process(&candidate_exes, Duration::from_secs(45))
-        {
-            let session = self
-                .game_mode
-                .start_game_session(real_pid, &real_exe, candidate_exes)
-                .ok();
-            Ok((real_pid, session))
-        } else {
-            Err(GccError::Launch(format!(
-                "Launched '{}' via Steam, but no game process appeared in install directory within 45s",
-                title
-            )))
-        }
+    #[test]
+    fn unsupported_launch_has_a_reason_without_inventing_a_process() {
+        let selected = game(LaunchAction::Unsupported {
+            reason: "No runner".into(),
+        });
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec![],
+        };
+        let result = LauncherService::new()
+            .launch(&selected, &request, |_| Ok(()))
+            .unwrap();
+        assert!(
+            matches!(result, LaunchExecution::Unsupported(LaunchOutcome::Failed { reason, .. }) if reason == "No runner")
+        );
     }
 
-    fn launch_direct_exe(
-        &mut self,
-        exec: &str,
-        args: &[String],
-        title: &str,
-        candidate_exes: Vec<String>,
-    ) -> Result<(u32, Option<ActiveGameModeSession>)> {
-        let mut cmd = std::process::Command::new(exec);
-        cmd.args(args);
+    #[test]
+    fn store_handoff_is_reported_without_a_process_identity() {
+        let provider_game_id = ProviderGameId::new(ProviderId::Steam, "123");
+        let selected = GameEntry {
+            id: GameId::for_provider_game(&provider_game_id),
+            provider_game_id,
+            title: "Steam Game".into(),
+            platform: PlatformId::Steam,
+            launcher: Some("Steam".into()),
+            launch_action: LaunchAction::StoreUri {
+                uri: "steam://rungameid/123".into(),
+            },
+            install_directory: Some(std::env::current_dir().unwrap().to_string_lossy().into()),
+            launch_arguments: vec![],
+            target: ExecutionTarget::Unknown,
+            is_favorite: false,
+            is_installed: true,
+            legacy_ids: vec![],
+            metadata: GameMetadata::default(),
+        };
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec![],
+        };
+        let mut invoked = false;
+        let result = LauncherService::new()
+            .launch(&selected, &request, |uri| {
+                invoked = uri == "steam://rungameid/123";
+                Ok(())
+            })
+            .unwrap();
+        assert!(invoked);
+        assert!(matches!(
+            result,
+            LaunchExecution::HandedOff(LaunchOutcome::ClientHandoff { .. })
+        ));
+    }
 
-        let child = cmd.spawn().map_err(|e| GccError::Launch(e.to_string()))?;
-        let pid = child.id();
+    #[test]
+    fn missing_install_and_mismatched_identity_are_errors() {
+        let mut selected = game(LaunchAction::Executable {
+            path: "missing-game-file".into(),
+        });
+        selected.is_installed = false;
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec![],
+        };
+        assert!(LauncherService::new()
+            .launch(&selected, &request, |_| Ok(()))
+            .is_err());
+        selected.is_installed = true;
+        assert!(LauncherService::new()
+            .launch(&selected, &request, |_| Ok(()))
+            .is_err());
+        assert!(LauncherService::new()
+            .launch(
+                &selected,
+                &LaunchRequest {
+                    game_id: GameId::new(),
+                    launch_token: Uuid::new_v4(),
+                    arguments: vec![]
+                },
+                |_| Ok(())
+            )
+            .is_err());
+    }
 
-        let exe_name = Path::new(exec)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(title);
+    #[test]
+    fn direct_launch_returns_the_real_child_pid() {
+        let executable = std::env::current_exe().unwrap();
+        let mut selected = game(LaunchAction::Executable {
+            path: executable.to_string_lossy().into_owned(),
+        });
+        selected.is_installed = true;
+        selected.launch_arguments.clear();
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec!["--list".into()],
+        };
+        let result = LauncherService::new()
+            .launch(&selected, &request, |_| Ok(()))
+            .unwrap();
+        let LaunchExecution::Started { outcome, mut child } = result else {
+            panic!("direct executable should produce a process identity");
+        };
+        let LaunchOutcome::Running { process, .. } = outcome else {
+            panic!("direct executable should report a started process");
+        };
+        assert_eq!(process.pid, child.id());
+        assert!(process.pid > 0);
+        assert!(child.wait().unwrap().success());
+    }
 
-        let session = self
-            .game_mode
-            .start_game_session(pid, exe_name, candidate_exes)
-            .ok();
+    #[test]
+    fn direct_launch_rejects_invalid_arguments_before_spawning() {
+        let executable = std::env::current_exe().unwrap();
+        let mut selected = game(LaunchAction::Executable {
+            path: executable.to_string_lossy().into_owned(),
+        });
+        selected.is_installed = true;
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec!["bad\0argument".into()],
+        };
+        assert!(LauncherService::new()
+            .launch(&selected, &request, |_| Ok(()))
+            .is_err());
+    }
 
-        Ok((pid, session))
+    #[test]
+    fn store_handoff_failure_is_not_reported_as_success() {
+        let provider_game_id = ProviderGameId::new(ProviderId::Steam, "42");
+        let selected = GameEntry {
+            id: GameId::for_provider_game(&provider_game_id),
+            provider_game_id,
+            title: "Steam Game".into(),
+            platform: PlatformId::Steam,
+            launcher: Some("Steam".into()),
+            launch_action: LaunchAction::StoreUri {
+                uri: "steam://rungameid/42".into(),
+            },
+            install_directory: Some(std::env::current_dir().unwrap().to_string_lossy().into()),
+            launch_arguments: vec![],
+            target: ExecutionTarget::Unknown,
+            is_favorite: false,
+            is_installed: true,
+            legacy_ids: vec![],
+            metadata: GameMetadata::default(),
+        };
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec![],
+        };
+        let result = LauncherService::new()
+            .launch(&selected, &request, |_| Err("client unavailable".into()));
+        assert!(result.is_err());
     }
 }

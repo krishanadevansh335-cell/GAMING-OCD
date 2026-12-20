@@ -8,13 +8,52 @@ import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
 import { StreamingPage } from '../pages/Streaming/StreamingPage';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
+import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { LaunchOutcome } from '../types/game';
+import { AccountGate } from '../components/communication/AccountGate';
+import { communicationService } from '../services/communicationService';
+import { useCommunicationStore } from '../stores/useCommunicationStore';
 
 export const App: React.FC = () => {
   const { activeTab, loadGames } = useGameStore();
+  const account = useCommunicationStore(s => s.profile);
+  const accountLoading = useCommunicationStore(s => s.loading);
+  const restoreAccount = useCommunicationStore(s => s.restore);
+  const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
 
   useEffect(() => {
     loadGames();
   }, [loadGames]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void restoreAccount();
+    let stop: (() => void) | undefined;
+    let disposed = false;
+    void communicationService.onStatus(setCommunicationStatus).then(unlisten => {
+      if (disposed) unlisten(); else stop = unlisten;
+    });
+    return () => { disposed = true; stop?.(); };
+  }, [restoreAccount, setCommunicationStatus]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void listen<LaunchOutcome>('game-launch-lifecycle', event => {
+      const store = useGameStore.getState();
+      store.updateLaunchLifecycle(event.payload);
+      if (event.payload.status === 'exited') void store.loadSessions();
+    }).then(dispose => {
+      if (disposed) dispose();
+      else unlisten = dispose;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const renderActiveTab = () => {
     switch (activeTab) {
@@ -31,13 +70,14 @@ export const App: React.FC = () => {
       case 'streaming':
         return <StreamingPage />;
       case 'settings':
-      case 'routing':
         return <SettingsPage />;
       default:
         return <LibraryPage />;
     }
   };
 
+  if (isTauri() && accountLoading && !account) return <div className="gcc-account-gate"><p>Restoring secure session…</p></div>;
+  if (isTauri() && !account) return <AccountGate />;
   return <Shell>{renderActiveTab()}</Shell>;
 };
 export default App;

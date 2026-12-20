@@ -120,8 +120,8 @@ export const AudioPage: React.FC = () => {
 
   const deviceOptions = (kind: MediaDeviceKind) => devices.filter(device => device.kind === kind && device.deviceId !== 'default');
   return (
-    <div className="space-y-6 p-6 md:p-8">
-      <header>
+    <div className="gcc-content-page gcc-audio-page">
+      <header className="gcc-page-header">
         <h2 className="text-2xl font-bold text-white">Audio devices</h2>
         <p className="mt-1 text-sm text-neutral-400">Check microphone levels and test your audio output.</p>
       </header>

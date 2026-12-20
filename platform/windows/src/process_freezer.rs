@@ -161,8 +161,17 @@ impl ProcessFreezer {
 
     /// Automatically resumes all suspended processes in reverse order
     pub fn resume_session(&self, session: &SuspendedSession) -> Result<()> {
+        let mut failures = Vec::new();
         for &pid in session.suspended_pids.iter().rev() {
-            let _ = self.resume_pid(pid);
+            if let Err(error) = self.resume_pid(pid) {
+                failures.push(format!("PID {pid}: {error}"));
+            }
+        }
+        if !failures.is_empty() {
+            return Err(GccError::Platform(format!(
+                "Could not resume every suspended process: {}",
+                failures.join("; ")
+            )));
         }
         self.remove_recovery_lockfile();
         Ok(())
@@ -333,7 +342,9 @@ unsafe fn close_handle(handle: *mut c_void) {
 unsafe fn enumerate_windows_processes() -> Result<Vec<(u32, String)>> {
     let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if snapshot.is_null() || snapshot as isize == -1 {
-        return Err(GccError::Platform("Failed to create process snapshot".into()));
+        return Err(GccError::Platform(
+            "Failed to create process snapshot".into(),
+        ));
     }
 
     let mut entries = Vec::new();
@@ -342,7 +353,11 @@ unsafe fn enumerate_windows_processes() -> Result<Vec<(u32, String)>> {
 
     if Process32FirstW(snapshot, &mut pe) != 0 {
         loop {
-            let len = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
+            let len = pe
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(pe.szExeFile.len());
             let exe_name = String::from_utf16_lossy(&pe.szExeFile[..len]);
             entries.push((pe.th32ProcessID, exe_name));
 

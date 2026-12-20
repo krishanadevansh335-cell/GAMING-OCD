@@ -73,8 +73,10 @@ export function RoomPanel() {
     <section className="space-y-4 rounded-2xl border border-neutral-800 bg-neutral-900/50 p-5">
       <div className="flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-lg font-bold text-white"><Users className="h-5 w-5 text-cyan-400" /> Voice room</h3>
+        <span className="rounded-full bg-amber-950 px-3 py-1 text-xs font-semibold text-amber-300">Experimental legacy relay</span>
         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${room.connected ? 'bg-emerald-950 text-emerald-300' : 'bg-neutral-800 text-neutral-400'}`}>{room.connected ? 'Connected' : 'Disconnected'}</span>
       </div>
+      <p className="text-xs text-amber-200/70">This legacy room relay is local-only on this build and is separate from authenticated communication.</p>
       {!room.connected ? (
         <div className="space-y-4">
           <label className="block text-sm text-neutral-300">Display name

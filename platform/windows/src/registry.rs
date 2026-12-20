@@ -13,7 +13,10 @@ impl RegistryHive {
         match s.trim().to_uppercase().as_str() {
             "HKCU" | "HKEY_CURRENT_USER" => Ok(Self::Hkcu),
             "HKLM" | "HKEY_LOCAL_MACHINE" => Ok(Self::Hklm),
-            other => Err(GccError::Platform(format!("Unsupported registry hive: {}", other))),
+            other => Err(GccError::Platform(format!(
+                "Unsupported registry hive: {}",
+                other
+            ))),
         }
     }
 
@@ -171,7 +174,11 @@ mod tests {
 
     #[test]
     fn read_existing_hkcu_environment_or_absent() {
-        let res = read_dword(&RegistryHive::Hkcu, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme");
+        let res = read_dword(
+            &RegistryHive::Hkcu,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme",
+        );
         assert!(res.is_ok());
     }
 }

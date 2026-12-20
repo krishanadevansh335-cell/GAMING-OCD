@@ -1,92 +1,99 @@
-import { AudioDeviceInfo, Game, GameModeConfig, LaunchResult, MumbleStatus, SystemStats } from '../types/game';
+import { AudioDeviceInfo, Game, GameModeConfig, GameSession, LaunchOutcome, LibraryScanResult, MumbleStatus, SystemStats } from '../types/game';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invokeCommand } from './libraryModel.mjs';
+
+const command = <T>(name: string, args?: Record<string, unknown>): Promise<T> =>
+  invokeCommand<T>((commandName, commandArgs) => invoke<T>(commandName, commandArgs), name, args);
+
+export interface HeroicLauncherStatus {
+  available: boolean;
+  installation: string | null;
+}
 
 // Safe IPC abstraction with in-browser mock fallback
 export const tauriBridge = {
   async getSystemSummary(): Promise<SystemStats> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<SystemStats>('get_system_summary');
-    } catch {
+    if (!isTauri()) {
       return {
-        os_name: 'Windows 11 / Bazzite Hybrid',
-        hostname: 'Gaming-Host',
-        arch: 'x86_64',
-        active_game_mode: true,
+        os_name: 'Browser Preview',
+        hostname: 'Unavailable outside the desktop app',
+        arch: 'Unknown',
+        active_game_mode: false,
       };
     }
+    return await invoke<SystemStats>('get_system_summary');
   },
 
-  async listGames(): Promise<Game[]> {
+  async listGames(): Promise<LibraryScanResult> {
     if (isTauri()) {
-      return await invoke<Game[]>('list_games');
-    } else {
-      return [
-        {
-          id: 'steam_cyberpunk',
-          title: 'Cyberpunk 2077',
-          platform: 'Steam',
-          target: 'NativeWindows',
-          is_favorite: true,
-          compatibility: { status: 'Verified', anticheat_supported: true },
-        },
-        {
-          id: 'steam_elden_ring',
-          title: 'Elden Ring',
-          platform: 'Steam',
-          target: 'NativeLinux',
-          is_favorite: true,
-          compatibility: { status: 'Verified', anticheat_supported: true },
-        },
-        {
-          id: 'heroic_witcher',
-          title: 'The Witcher 3: Wild Hunt',
-          platform: 'Heroic',
-          target: 'NativeWindows',
-          is_favorite: false,
-          compatibility: { status: 'Playable', anticheat_supported: true },
-        },
-      ];
+      return await command<LibraryScanResult>('list_games');
     }
+    return { games: [], provider_capabilities: [], scanned_providers: [], provider_errors: [] };
   },
 
-  async openLibraryGame(id: string): Promise<void> {
-    if (!isTauri()) {
-      throw new Error('Launch is available in the desktop app.');
-    }
-    await invoke('open_library_game', { id });
+  async initializeLibrary(): Promise<boolean> {
+    if (!isTauri()) return false;
+    return await command<boolean>('initialize_library');
+  },
+
+  async refreshGames(): Promise<LibraryScanResult> {
+    if (!isTauri()) throw new Error('Game discovery is available in the desktop app.');
+    return await command<LibraryScanResult>('refresh_library');
+  },
+
+  async getGameSessions(gameId?: string): Promise<GameSession[]> {
+    if (!isTauri()) return [];
+    return await command<GameSession[]>('get_game_sessions', { id: gameId ?? null });
+  },
+
+  async openLibraryGame(id: string): Promise<LaunchOutcome> {
+    return await this.launchGame(id);
   },
 
   isDesktop: isTauri(),
 
-  async launchGame(gameId: string): Promise<LaunchResult> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<LaunchResult>('launch_game_by_id', { id: gameId });
-    } catch {
-      return {
-        pid: 1337,
-        game_title: gameId,
-        suspended_count: 14,
-        status: 'Active (Auto-resume watcher monitoring PID)',
-      };
-    }
+  async getHeroicStatus(): Promise<HeroicLauncherStatus> {
+    if (!isTauri()) return { available: false, installation: null };
+    return await invoke<HeroicLauncherStatus>('get_heroic_status');
+  },
+
+  async openHeroicLauncher(): Promise<void> {
+    if (!isTauri()) throw new Error('Open Heroic is available in the desktop app.');
+    await invoke<void>('open_heroic_launcher');
+  },
+
+  async setGameFavorite(gameId: string, isFavorite: boolean): Promise<void> {
+    if (!isTauri()) throw new Error('Favorites are saved by the desktop app.');
+    await command<void>('set_game_favorite', { id: gameId, isFavorite });
+  },
+
+  async migrateLegacyFavorites(ids: string[]): Promise<string[]> {
+    if (!isTauri() || ids.length === 0) return ids;
+    return await command<string[]>('migrate_legacy_favorites', { ids });
+  },
+
+  async importManualGame(path: string, title?: string): Promise<Game> {
+    if (!isTauri()) throw new Error('Manual game import is available in the desktop app.');
+    return await command<Game>('import_manual_game', { path, title: title || null });
+  },
+
+  async chooseManualGameExecutable(): Promise<string | null> {
+    if (!isTauri()) throw new Error('Manual game import is available in the desktop app.');
+    return await command<string | null>('choose_game_executable');
+  },
+
+  async launchGame(gameId: string): Promise<LaunchOutcome> {
+    if (!isTauri()) throw new Error('Game launch is available in the desktop app.');
+    return await command<LaunchOutcome>('launch_game_by_id', { id: gameId, arguments: [] });
   },
 
   async requestReboot(targetOs: string): Promise<string> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<string>('request_os_reboot', { targetOs });
-    } catch {
-      return `[Dev Simulation] Reboot target ${targetOs} scheduled successfully`;
-    }
+    if (!isTauri()) throw new Error('OS handoff is unavailable in browser preview.');
+    return await command<string>('request_os_reboot', { targetOs });
   },
 
   async getGameModeConfig(): Promise<GameModeConfig> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<GameModeConfig>('get_gamemode_config');
-    } catch {
+    if (!isTauri()) {
       return {
         keep_running: [
           'discord.exe',
@@ -100,40 +107,30 @@ export const tauriBridge = {
         ],
       };
     }
+    return await command<GameModeConfig>('get_gamemode_config');
   },
 
   async updateGameModeConfig(config: GameModeConfig): Promise<void> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke<void>('update_gamemode_config', { config });
-    } catch {
-      console.log('[Dev Simulation] Updated GameMode config:', config);
-    }
+    if (!isTauri()) return;
+    await command<void>('update_gamemode_config', { config });
   },
 
   async getMumbleStatus(): Promise<MumbleStatus> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<MumbleStatus>('get_mumble_status');
-    } catch {
-      return { installed: false, running: false };
-    }
+    if (!isTauri()) return { installed: false, running: false };
+    return await command<MumbleStatus>('get_mumble_status');
   },
 
   async launchMumble(): Promise<number> {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return await invoke<number>('launch_mumble');
+    return await command<number>('launch_mumble');
   },
 
   async listAudioDevices(): Promise<AudioDeviceInfo[]> {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return await invoke<AudioDeviceInfo[]>('list_audio_devices');
-    } catch {
+    if (!isTauri()) {
       return [
         { id: 'sim-out', name: 'Speakers (Realtek Audio)', flow: 'Render', status: 'OK' },
         { id: 'sim-in', name: 'Microphone Array', flow: 'Capture', status: 'OK' },
       ];
     }
+    return await command<AudioDeviceInfo[]>('list_audio_devices');
   },
 };

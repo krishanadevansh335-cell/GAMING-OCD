@@ -19,11 +19,12 @@ export const StreamingPage: React.FC = () => {
   const [quality, setQuality] = useState<'balanced' | 'high' | 'ultra'>('high');
   const [microphone, setMicrophone] = useState(true);
   return (
-    <div className="space-y-6 p-6 md:p-8">
-      <header>
+    <div className="gcc-content-page gcc-streaming-page">
+      <header className="gcc-page-header">
         <h2 className="text-2xl font-bold text-white">Streaming &amp; recording</h2>
         <p className="mt-1 text-sm text-neutral-400">Record your screen locally or share it with your voice room.</p>
       </header>
+      <div className="gcc-stream-grid grid flex-1 grid-cols-1 items-start gap-4 lg:grid-cols-[1.2fr_1fr]">
       <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
         <h3 className="flex items-center gap-2 font-bold text-white"><Video className="h-5 w-5 text-cyan-400" /> Built-in recorder</h3>
         <label className="block text-sm text-neutral-300">Compression quality
@@ -55,6 +56,7 @@ export const StreamingPage: React.FC = () => {
         {room.error && <p role="status" className="text-sm text-rose-300">{room.error}</p>}
         {room.people.filter(person => person.stream).map(person => <SharedVideo key={person.id} stream={person.stream!} name={person.name} />)}
       </section>
+      </div>
     </div>
   );
 };

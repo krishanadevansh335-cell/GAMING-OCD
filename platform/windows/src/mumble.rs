@@ -51,7 +51,9 @@ pub fn launch_mumble() -> Result<u32> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        Err(GccError::Launch("Mumble Windows launcher called on non-Windows host".into()))
+        Err(GccError::Launch(
+            "Mumble Windows launcher called on non-Windows host".into(),
+        ))
     }
 }
 

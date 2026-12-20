@@ -1,15 +1,24 @@
-use crate::{GameScanner, SteamScanner};
-use gcc_core::{ExecutionTarget, GameEntry, PlatformId, Result};
+use crate::GameProvider;
+use gcc_core::{
+    ExecutionTarget, GameEntry, GameId, GameMetadata, LaunchAction, PlatformId,
+    ProviderCapabilities, ProviderGameId, ProviderId, Result,
+};
 use serde_json::Value;
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub struct EpicScanner;
 pub struct HeroicScanner;
 
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+fn read_json(path: &Path) -> Result<Option<Value>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+        gcc_core::GccError::LibraryScan(format!("Could not parse {}: {error}", path.display()))
+    })
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -30,17 +39,38 @@ fn uri_component(value: &str) -> String {
 }
 
 fn entry(
-    id: String,
+    provider: ProviderId,
+    external_id: String,
     title: String,
     platform: PlatformId,
     directory: &str,
     uri: String,
+    launcher: &str,
 ) -> GameEntry {
+    let provider_game_id = ProviderGameId::new(provider, external_id);
+    let legacy_ids = match provider {
+        ProviderId::Epic => vec![format!("epic_{}", provider_game_id.external_id)],
+        ProviderId::Heroic if provider_game_id.external_id.starts_with("epic:") => {
+            vec![format!(
+                "heroic_legendary_{}",
+                uri_component(&provider_game_id.external_id[5..])
+            )]
+        }
+        ProviderId::Heroic if provider_game_id.external_id.starts_with("gog:") => {
+            vec![format!(
+                "heroic_gog_{}",
+                uri_component(&provider_game_id.external_id[4..])
+            )]
+        }
+        _ => Vec::new(),
+    };
     GameEntry {
-        id,
+        id: GameId::for_provider_game(&provider_game_id),
+        provider_game_id,
         title,
         platform,
-        executable_path: Some(uri),
+        launcher: Some(launcher.to_owned()),
+        launch_action: LaunchAction::StoreUri { uri },
         install_directory: Some(directory.to_owned()),
         launch_arguments: vec![],
         target: if cfg!(target_os = "windows") {
@@ -49,7 +79,9 @@ fn entry(
             ExecutionTarget::Wine("Heroic".into())
         },
         is_favorite: false,
-        banner_image: None,
+        is_installed: true,
+        legacy_ids,
+        metadata: GameMetadata::default(),
     }
 }
 
@@ -73,7 +105,8 @@ fn epic_manifest(value: &Value) -> Option<GameEntry> {
         _ => app.to_owned(),
     };
     Some(entry(
-        format!("epic_{}", uri_component(app)),
+        ProviderId::Epic,
+        app.to_owned(),
         title.to_owned(),
         PlatformId::Epic,
         directory,
@@ -81,15 +114,24 @@ fn epic_manifest(value: &Value) -> Option<GameEntry> {
             "com.epicgames.launcher://apps/{}?action=launch&silent=true",
             uri_component(&launch_id)
         ),
+        "Epic",
     ))
 }
 
-impl GameScanner for EpicScanner {
-    fn platform(&self) -> PlatformId {
-        PlatformId::Epic
+impl GameProvider for EpicScanner {
+    fn id(&self) -> ProviderId {
+        ProviderId::Epic
     }
 
-    fn scan(&self) -> Result<Vec<GameEntry>> {
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            discover_installed: cfg!(target_os = "windows"),
+            launch: cfg!(target_os = "windows"),
+            ..Default::default()
+        }
+    }
+
+    fn discover_installed(&self) -> Result<Vec<GameEntry>> {
         #[cfg(target_os = "windows")]
         {
             let Some(program_data) = std::env::var_os("ProgramData") else {
@@ -98,17 +140,20 @@ impl GameScanner for EpicScanner {
             let manifests =
                 PathBuf::from(program_data).join("Epic/EpicGamesLauncher/Data/Manifests");
             let mut games = Vec::new();
-            if let Ok(files) = fs::read_dir(manifests) {
-                for file in files.flatten() {
-                    let path = file.path();
-                    if path
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|s| s.eq_ignore_ascii_case("item"))
-                    {
-                        if let Some(game) = read_json(&path).as_ref().and_then(epic_manifest) {
-                            games.push(game);
-                        }
+            let files = match fs::read_dir(manifests) {
+                Ok(files) => files,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(games),
+                Err(error) => return Err(error.into()),
+            };
+            for file in files {
+                let path = file?.path();
+                if path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("item"))
+                {
+                    if let Some(game) = read_json(&path)?.as_ref().and_then(epic_manifest) {
+                        games.push(game);
                     }
                 }
             }
@@ -140,6 +185,8 @@ fn heroic_config_roots() -> Vec<PathBuf> {
 }
 
 fn heroic_entry(
+    provider: ProviderId,
+    external_id: String,
     app: &str,
     title: &str,
     directory: &str,
@@ -150,7 +197,8 @@ fn heroic_entry(
         return None;
     }
     Some(entry(
-        format!("heroic_{runner}_{}", uri_component(app)),
+        provider,
+        external_id,
         title.to_owned(),
         platform,
         directory,
@@ -158,19 +206,28 @@ fn heroic_entry(
             "heroic://launch?appName={}&runner={runner}",
             uri_component(app)
         ),
+        "Heroic",
     ))
 }
 
-impl GameScanner for HeroicScanner {
-    fn platform(&self) -> PlatformId {
-        PlatformId::Heroic
+impl GameProvider for HeroicScanner {
+    fn id(&self) -> ProviderId {
+        ProviderId::Heroic
     }
 
-    fn scan(&self) -> Result<Vec<GameEntry>> {
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            discover_installed: true,
+            launch: true,
+            ..Default::default()
+        }
+    }
+
+    fn discover_installed(&self) -> Result<Vec<GameEntry>> {
         let mut games = Vec::new();
         for root in heroic_config_roots() {
             if let Some(installed) =
-                read_json(&root.join("legendaryConfig/legendary/installed.json"))
+                read_json(&root.join("legendaryConfig/legendary/installed.json"))?
             {
                 if let Some(items) = installed.as_object() {
                     for (app, info) in items {
@@ -179,6 +236,8 @@ impl GameScanner for HeroicScanner {
                         }
                         if let Some(directory) = field(info, "install_path") {
                             if let Some(game) = heroic_entry(
+                                ProviderId::Heroic,
+                                format!("epic:{app}"),
                                 app,
                                 field(info, "title").unwrap_or(app),
                                 directory,
@@ -191,9 +250,9 @@ impl GameScanner for HeroicScanner {
                     }
                 }
             }
-            if let Some(installed) = read_json(&root.join("gog_store/installed.json")) {
+            if let Some(installed) = read_json(&root.join("gog_store/installed.json"))? {
                 let titles =
-                    read_json(&root.join("store_cache/gog_library.json")).unwrap_or(Value::Null);
+                    read_json(&root.join("store_cache/gog_library.json"))?.unwrap_or(Value::Null);
                 if let Some(items) = installed.get("installed").and_then(Value::as_array) {
                     for info in items {
                         if info.get("is_dlc").and_then(Value::as_bool) == Some(true) {
@@ -215,9 +274,15 @@ impl GameScanner for HeroicScanner {
                             .and_then(|item| field(item, "title"))
                             .or_else(|| field(info, "title"))
                             .unwrap_or(app);
-                        if let Some(game) =
-                            heroic_entry(app, title, directory, "gog", PlatformId::Gog)
-                        {
+                        if let Some(game) = heroic_entry(
+                            ProviderId::Heroic,
+                            format!("gog:{app}"),
+                            app,
+                            title,
+                            directory,
+                            "gog",
+                            PlatformId::Gog,
+                        ) {
                             games.push(game);
                         }
                     }
@@ -226,42 +291,6 @@ impl GameScanner for HeroicScanner {
         }
         Ok(games)
     }
-}
-
-/// Combine installed libraries, preferring the native Epic entry for the same installation.
-pub fn scan_installed_games() -> Result<Vec<GameEntry>> {
-    let mut games = Vec::new();
-    let mut ids = HashSet::new();
-    let mut installations = HashSet::new();
-    for scanner in [
-        &SteamScanner as &dyn GameScanner,
-        &EpicScanner,
-        &HeroicScanner,
-    ] {
-        for game in scanner.scan()? {
-            let directory = game.install_directory.as_ref().map(|p| {
-                if cfg!(target_os = "windows") {
-                    p.to_lowercase()
-                } else {
-                    p.clone()
-                }
-            });
-            if ids.contains(&game.id)
-                || directory
-                    .as_ref()
-                    .is_some_and(|p| installations.contains(p))
-            {
-                continue;
-            }
-            ids.insert(game.id.clone());
-            if let Some(directory) = directory {
-                installations.insert(directory);
-            }
-            games.push(game);
-        }
-    }
-    games.sort_by_cached_key(|game| game.title.to_lowercase());
-    Ok(games)
 }
 
 #[cfg(test)]
@@ -275,7 +304,7 @@ mod tests {
         let manifest =
             json!({"AppName":"Example", "DisplayName":"Example Game", "InstallLocation":directory});
         let game = epic_manifest(&manifest).unwrap();
-        assert_eq!(game.id, "epic_Example");
+        assert_eq!(game.provider_game_id.external_id, "Example");
         let mut incomplete = manifest.clone();
         incomplete["bIsIncompleteInstall"] = json!(true);
         assert!(epic_manifest(&incomplete).is_none());
@@ -285,14 +314,16 @@ mod tests {
         let mut catalog = manifest;
         catalog["CatalogNamespace"] = json!("namespace");
         catalog["CatalogItemId"] = json!("catalog");
-        assert_eq!(epic_manifest(&catalog).unwrap().executable_path.as_deref(),
-            Some("com.epicgames.launcher://apps/namespace%3Acatalog%3AExample?action=launch&silent=true"));
+        assert!(matches!(epic_manifest(&catalog).unwrap().launch_action,
+            LaunchAction::StoreUri { uri } if uri == "com.epicgames.launcher://apps/namespace%3Acatalog%3AExample?action=launch&silent=true"));
     }
 
     #[test]
     fn heroic_encodes_launch_identifier() {
         let directory = std::env::current_dir().unwrap();
         let game = heroic_entry(
+            ProviderId::Heroic,
+            "legendary:a b&c".into(),
             "a b&c",
             "Example",
             directory.to_str().unwrap(),
@@ -300,9 +331,35 @@ mod tests {
             PlatformId::Epic,
         )
         .unwrap();
-        assert_eq!(
-            game.executable_path.as_deref(),
-            Some("heroic://launch?appName=a%20b%26c&runner=legendary")
-        );
+        assert!(matches!(game.launch_action,
+            LaunchAction::StoreUri { uri } if uri == "heroic://launch?appName=a%20b%26c&runner=legendary"));
+    }
+
+    #[test]
+    fn heroic_json_reader_distinguishes_missing_from_malformed_data() {
+        let root =
+            std::env::temp_dir().join(format!("gcc-heroic-fixture-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let missing = root.join("missing.json");
+        assert!(read_json(&missing).unwrap().is_none());
+        let malformed = root.join("installed.json");
+        fs::write(&malformed, b"{not valid json").unwrap();
+        assert!(read_json(&malformed).is_err());
+        assert!(read_json(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn heroic_ignores_entries_with_missing_install_directories() {
+        assert!(heroic_entry(
+            ProviderId::Heroic,
+            "epic:missing".into(),
+            "missing",
+            "Missing Game",
+            "path-that-does-not-exist",
+            "legendary",
+            PlatformId::Epic,
+        )
+        .is_none());
     }
 }

@@ -1,91 +1,529 @@
-use gcc_core::GameEntry;
+use gcc_core::{
+    GameEntry, GameId, GameSessionRecord, GameSessionStatus, LaunchOutcome, LaunchRequest,
+    LibraryScanResult, ProviderId,
+};
+use gcc_database::LocalDatabase;
 use gcc_game_mode::GameModeConfig;
-use gcc_launcher::LauncherService;
-use gcc_library::{scan_installed_games, GameScanner, SteamScanner};
-use serde::{Deserialize, Serialize};
+use gcc_launcher::{LaunchExecution, LauncherService};
+use gcc_library::{provider_capabilities, scan_installed_games, ManualProvider};
+use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Mutex;
+use tauri::{Emitter, Manager};
 
 static LAUNCHER: Mutex<Option<LauncherService>> = Mutex::new(None);
-static SCANNED_GAMES: Mutex<Vec<GameEntry>> = Mutex::new(Vec::new());
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct LaunchResult {
-    pub pid: u32,
-    pub game_title: String,
-    pub suspended_count: usize,
-    pub status: String,
+enum HeroicInstallation {
+    Executable(PathBuf),
+    #[cfg(target_os = "linux")]
+    Flatpak,
 }
 
-#[tauri::command]
-pub fn list_games() -> Result<Vec<GameEntry>, String> {
-    let games = scan_installed_games().map_err(|e| e.to_string())?;
-    if let Ok(mut cache) = SCANNED_GAMES.lock() {
-        *cache = games.clone();
-    }
-    Ok(games)
-}
-
-/// Hand the launch request to the installed store client.
-#[tauri::command]
-pub fn open_library_game(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-
-    let games = scan_installed_games().map_err(|e| e.to_string())?;
-    let game = games.iter().find(|game| game.id == id)
-        .ok_or_else(|| "This game is no longer installed. Refresh the library.".to_string())?;
-    let uri = game.executable_path.as_ref().ok_or("This game has no launch address.")?;
-    app.opener().open_url(uri.clone(), None::<&str>)
-        .map_err(|e| format!("Could not open the game’s store client: {e}"))
-}
-
-#[tauri::command]
-pub fn launch_game_by_id(id: String) -> Result<LaunchResult, String> {
-    // Look up scanned GameEntry from cache, or rescan if cache is empty
-    let game_entry = {
-        let cached = SCANNED_GAMES
-            .lock()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .find(|g| g.id == id)
-            .cloned();
-
-        if let Some(found) = cached {
-            found
-        } else {
-            let fresh = SteamScanner.scan().map_err(|e| e.to_string())?;
-            if let Ok(mut cache) = SCANNED_GAMES.lock() {
-                *cache = fresh.clone();
-            }
-            fresh
-                .into_iter()
-                .find(|g| g.id == id)
-                .ok_or_else(|| format!("Game with id '{}' not found in Steam library", id))?
+#[cfg(target_os = "windows")]
+fn find_heroic() -> Option<HeroicInstallation> {
+    let mut directories = Vec::new();
+    for variable in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(root) = std::env::var_os(variable) {
+            let root = PathBuf::from(root);
+            directories.push(root.join("Programs/Heroic"));
+            directories.push(root.join("Heroic"));
         }
-    };
-
-    let mut launcher_guard = LAUNCHER.lock().map_err(|e| e.to_string())?;
-    if launcher_guard.is_none() {
-        *launcher_guard = Some(LauncherService::new());
     }
-    let launcher = launcher_guard.as_mut().unwrap();
+    if let Some(paths) = std::env::var_os("PATH") {
+        directories.extend(std::env::split_paths(&paths));
+    }
+    directories
+        .into_iter()
+        .map(|dir| dir.join("Heroic.exe"))
+        .find(|path| path.is_file())
+        .map(HeroicInstallation::Executable)
+}
 
-    let (pid, session_opt) = launcher.launch(&game_entry).map_err(|e| e.to_string())?;
-    let suspended_count = session_opt
-        .as_ref()
-        .map(|s| s.session.suspended_pids.len())
-        .unwrap_or(0);
+#[cfg(target_os = "linux")]
+fn find_heroic() -> Option<HeroicInstallation> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        if let Some(path) = std::env::split_paths(&paths)
+            .map(|dir| dir.join("heroic"))
+            .find(|path| path.is_file())
+        {
+            return Some(HeroicInstallation::Executable(path));
+        }
+    }
+    if std::process::Command::new("flatpak")
+        .args(["info", "com.heroicgameslauncher.hgl"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        return Some(HeroicInstallation::Flatpak);
+    }
+    None
+}
 
-    Ok(LaunchResult {
-        pid,
-        game_title: game_entry.title,
-        suspended_count,
-        status: "Active (Auto-resume watcher monitoring real game PID)".into(),
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn find_heroic() -> Option<HeroicInstallation> {
+    None
+}
+
+#[derive(Clone, Serialize)]
+pub struct HeroicStatus {
+    available: bool,
+    installation: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_heroic_status() -> HeroicStatus {
+    let installation = find_heroic().map(|found| match found {
+        HeroicInstallation::Executable(path) => path.display().to_string(),
+        #[cfg(target_os = "linux")]
+        HeroicInstallation::Flatpak => "Heroic Games Launcher (Flatpak)".to_owned(),
+    });
+    HeroicStatus {
+        available: installation.is_some(),
+        installation,
+    }
+}
+
+#[tauri::command]
+pub fn open_heroic_launcher() -> Result<(), String> {
+    match find_heroic().ok_or("Heroic Games Launcher was not found.")? {
+        HeroicInstallation::Executable(path) => {
+            std::process::Command::new(&path)
+                .spawn()
+                .map_err(|error| format!("Could not open Heroic: {error}"))?;
+        }
+        #[cfg(target_os = "linux")]
+        HeroicInstallation::Flatpak => {
+            std::process::Command::new("flatpak")
+                .args(["run", "com.heroicgameslauncher.hgl"])
+                .spawn()
+                .map_err(|error| format!("Could not open Heroic Flatpak: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn database_for_app(app: &tauri::AppHandle) -> Result<LocalDatabase, String> {
+    let database_path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate GAMING-OCD data directory: {error}"))?
+        .join("gaming-ocd.sqlite3");
+    if let Some(directory) = database_path.parent() {
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("Could not create GAMING-OCD data directory: {error}"))?;
+    }
+    LocalDatabase::open(&database_path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn list_games(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
+    let database = database_for_app(&app)?;
+    let games = database
+        .get_all_games()
+        .map_err(|error| format!("Could not read the saved game library: {error}"))?;
+    let scanned_providers = database
+        .get_scanned_providers()
+        .map_err(|error| format!("Could not read provider scan state: {error}"))?;
+    let provider_errors = database
+        .get_provider_scan_errors()
+        .map_err(|error| format!("Could not read provider scan errors: {error}"))?;
+    Ok(LibraryScanResult {
+        games,
+        provider_capabilities: provider_capabilities(),
+        scanned_providers,
+        provider_errors,
     })
 }
 
 #[tauri::command]
+pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
+    let mut database = database_for_app(&app)?;
+    if !database
+        .needs_initial_scan()
+        .map_err(|error| format!("Could not read library initialization state: {error}"))?
+    {
+        return Ok(false);
+    }
+    let scan = scan_installed_games();
+    database
+        .sync_discovered_games(&scan.games, &scan.scanned_providers)
+        .map_err(|error| format!("Could not save initial library scan: {error}"))?;
+    database
+        .record_provider_scan(&scan)
+        .map_err(|error| format!("Could not save provider scan state: {error}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn refresh_library(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
+    let scan = scan_installed_games();
+    let mut database = database_for_app(&app)?;
+    database
+        .sync_discovered_games(&scan.games, &scan.scanned_providers)
+        .map_err(|error| format!("Could not save refreshed library: {error}"))?;
+    database
+        .record_provider_scan(&scan)
+        .map_err(|error| format!("Could not save provider scan state: {error}"))?;
+    let games = database
+        .get_all_games()
+        .map_err(|error| format!("Could not read refreshed library: {error}"))?;
+    Ok(LibraryScanResult { games, ..scan })
+}
+
+#[tauri::command]
+pub fn get_game_sessions(
+    app: tauri::AppHandle,
+    id: Option<GameId>,
+) -> Result<Vec<GameSessionRecord>, String> {
+    database_for_app(&app)?
+        .get_sessions(id.as_ref())
+        .map_err(|error| format!("Could not read game session history: {error}"))
+}
+
+#[tauri::command]
+pub fn set_game_favorite(
+    app: tauri::AppHandle,
+    id: GameId,
+    is_favorite: bool,
+) -> Result<(), String> {
+    database_for_app(&app)?
+        .set_favorite(&id, is_favorite)
+        .map_err(|error| format!("Could not save favorite: {error}"))
+}
+
+#[tauri::command]
+pub fn migrate_legacy_favorites(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    database_for_app(&app)?
+        .migrate_legacy_favorites(&ids)
+        .map_err(|error| format!("Could not migrate saved favorites: {error}"))
+}
+
+#[tauri::command]
+pub fn import_manual_game(
+    app: tauri::AppHandle,
+    path: String,
+    title: Option<String>,
+) -> Result<GameEntry, String> {
+    let provider = ManualProvider;
+    let game = provider
+        .import(std::path::Path::new(&path), title.as_deref())
+        .map_err(|error| error.to_string())?;
+    let mut database = database_for_app(&app)?;
+    let identity = game.provider_game_id.clone();
+    database
+        .sync_discovered_games(&[game], &[ProviderId::Manual])
+        .map_err(|error| format!("Could not save imported game: {error}"))?;
+    database
+        .get_all_games()
+        .map_err(|error| format!("Could not read imported game: {error}"))?
+        .into_iter()
+        .find(|stored| stored.provider_game_id == identity)
+        .ok_or_else(|| "Imported game was not found after saving.".into())
+}
+
+#[tauri::command]
+pub fn choose_game_executable() -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $picker = New-Object System.Windows.Forms.OpenFileDialog; $picker.Title = 'Select a game executable'; $picker.Filter = 'Executable files (*.exe)|*.exe|All files (*.*)|*.*'; if ($picker.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($picker.FileName) }";
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .map_err(|error| format!("Could not open the game file picker: {error}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        let path = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(|character| character == '\r' || character == '\n')
+            .to_owned();
+        return Ok((!path.is_empty()).then_some(path));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let (program, args): (&str, &[&str]) = if std::process::Command::new("zenity")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            (
+                "zenity",
+                &["--file-selection", "--title=Select a game executable"],
+            )
+        } else if std::process::Command::new("kdialog")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            (
+                "kdialog",
+                &[
+                    "--getopenfilename",
+                    "",
+                    "*",
+                    "--title",
+                    "Select a game executable",
+                ],
+            )
+        } else {
+            return Err(
+                "No native file picker is available. Install zenity or kdialog, then try again."
+                    .into(),
+            );
+        };
+        let output = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|error| format!("Could not open the game file picker: {error}"))?;
+        if output.status.code() == Some(1) {
+            return Ok(None);
+        }
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        let path = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(|character| character == '\r' || character == '\n')
+            .to_owned();
+        return Ok((!path.is_empty()).then_some(path));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "POSIX path of (choose file with prompt \"Select a game executable\")",
+            ])
+            .output()
+            .map_err(|error| format!("Could not open the game file picker: {error}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let path = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(|character| character == '\r' || character == '\n')
+            .to_owned();
+        return Ok((!path.is_empty()).then_some(path));
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        Err("Manual executable picking is not supported on this operating system.".into())
+    }
+}
+
+#[tauri::command]
+pub fn launch_game_by_id(
+    app: tauri::AppHandle,
+    id: GameId,
+    arguments: Option<Vec<String>>,
+) -> Result<LaunchOutcome, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let launch_token = uuid::Uuid::new_v4();
+    let requested = LaunchOutcome::Requested {
+        game_id: id.clone(),
+        launch_token,
+    };
+    let _ = app.emit("game-launch-lifecycle", requested);
+    let database = database_for_app(&app)?;
+    let game = database
+        .get_all_games()
+        .map_err(|error| format!("Could not read the game library: {error}"))?
+        .into_iter()
+        .find(|game| game.id == id)
+        .ok_or_else(|| format!("Game {id} was not found in the saved library."))?;
+    let request = LaunchRequest {
+        game_id: id.clone(),
+        launch_token,
+        arguments: arguments.unwrap_or_default(),
+    };
+    let mut session = GameSessionRecord {
+        id: launch_token,
+        game_id: id.clone(),
+        status: GameSessionStatus::Requested,
+        started_at: gcc_database::timestamp_now(),
+        ended_at: None,
+        playtime_seconds: 0,
+        process_pid: None,
+        details: serde_json::json!({}),
+    };
+    database
+        .insert_session(&session)
+        .map_err(|error| format!("Could not record launch request: {error}"))?;
+
+    let launch_result = {
+        let mut launcher_guard = LAUNCHER.lock().map_err(|error| error.to_string())?;
+        if launcher_guard.is_none() {
+            *launcher_guard = Some(LauncherService::new());
+        }
+        launcher_guard
+            .as_ref()
+            .unwrap()
+            .launch(&game, &request, |uri| {
+                app.opener()
+                    .open_url(uri.to_owned(), None::<&str>)
+                    .map_err(|error| {
+                        format!("Could not hand off to the installed store client: {error}")
+                    })
+            })
+    };
+
+    let outcome = match launch_result {
+        Ok(LaunchExecution::Started {
+            mut outcome,
+            mut child,
+        }) => {
+            let (game_id, game_title, process, session_id) = match &outcome {
+                LaunchOutcome::Running {
+                    game_id,
+                    game_title,
+                    process,
+                    session_id,
+                    ..
+                } => (
+                    game_id.clone(),
+                    game_title.clone(),
+                    process.clone(),
+                    *session_id,
+                ),
+                _ => return Err("Launcher returned an invalid direct-process result.".into()),
+            };
+            session.status = GameSessionStatus::Running;
+            session.process_pid = Some(process.pid);
+            if let Err(error) = database.insert_session(&session) {
+                eprintln!("GCC could not persist running session {session_id}: {error}");
+                let warning = format!("Could not persist the running session: {error}");
+                if let LaunchOutcome::Running { tracking_error, .. } = &mut outcome {
+                    *tracking_error = Some(warning.clone());
+                }
+                session.details = serde_json::json!({ "tracking_error": warning });
+            }
+            let app_handle = app.clone();
+            let mut exit_session = session.clone();
+            let exit_game_id = game_id;
+            let exit_game_title = game_title;
+            let exit_process = process.clone();
+            let started_at = std::time::Instant::now();
+            if let Err(error) = std::thread::Builder::new()
+                .name(format!("gcc-game-watch-{}", process.pid))
+                .spawn(move || match child.wait() {
+                    Ok(status) => {
+                        let exit_code = status.code();
+                        let playtime_seconds = started_at.elapsed().as_secs();
+                        exit_session.status = GameSessionStatus::Exited;
+                        exit_session.ended_at = Some(gcc_database::timestamp_now());
+                        exit_session.playtime_seconds = playtime_seconds;
+                        exit_session.details = serde_json::json!({ "exit_code": exit_code });
+                        let tracking_error = match database_for_app(&app_handle) {
+                            Ok(database) => match database.insert_session(&exit_session) {
+                                Ok(()) => None,
+                                Err(error) => {
+                                    let warning = format!(
+                                        "Could not persist completed game session: {error}"
+                                    );
+                                    eprintln!("GCC {warning}");
+                                    Some(warning)
+                                }
+                            },
+                            Err(error) => Some(format!("Could not open session database: {error}")),
+                        };
+                        let _ = app_handle.emit(
+                            "game-launch-lifecycle",
+                            LaunchOutcome::Exited {
+                                game_id: exit_game_id,
+                                game_title: exit_game_title,
+                                process: exit_process,
+                                exit_code,
+                                playtime_seconds,
+                                tracking_error,
+                            },
+                        );
+                    }
+                    Err(error) => {
+                        let mut warning = format!("Could not verify game process exit: {error}");
+                        exit_session.details = serde_json::json!({ "tracking_error": warning });
+                        let tracking_result = database_for_app(&app_handle).and_then(|database| {
+                            database
+                                .insert_session(&exit_session)
+                                .map_err(|error| error.to_string())
+                        });
+                        if let Err(error) = tracking_result {
+                            warning
+                                .push_str(&format!("; could not persist tracking state: {error}"));
+                        }
+                        let _ = app_handle.emit(
+                            "game-launch-lifecycle",
+                            LaunchOutcome::Running {
+                                game_id: exit_game_id,
+                                game_title: exit_game_title,
+                                process: exit_process.clone(),
+                                session_id: exit_process.launch_token,
+                                tracking_error: Some(warning),
+                            },
+                        );
+                    }
+                })
+            {
+                eprintln!(
+                    "GCC could not monitor launched process {}: {error}",
+                    process.pid
+                );
+                let mut warning = format!("Could not monitor the game process: {error}");
+                session.details = serde_json::json!({ "tracking_error": warning });
+                let tracking_result = database_for_app(&app).and_then(|database| {
+                    database
+                        .insert_session(&session)
+                        .map_err(|error| error.to_string())
+                });
+                if let Err(error) = tracking_result {
+                    warning.push_str(&format!("; could not persist tracking state: {error}"));
+                }
+                if let LaunchOutcome::Running { tracking_error, .. } = &mut outcome {
+                    *tracking_error = Some(warning);
+                }
+            }
+            outcome
+        }
+        Ok(LaunchExecution::HandedOff(outcome)) => {
+            session.status = GameSessionStatus::ClientHandoff;
+            session.ended_at = Some(gcc_database::timestamp_now());
+            database
+                .insert_session(&session)
+                .map_err(|error| format!("Could not save client handoff: {error}"))?;
+            outcome
+        }
+        Ok(LaunchExecution::Unsupported(outcome)) => {
+            session.status = GameSessionStatus::Failed;
+            session.ended_at = Some(gcc_database::timestamp_now());
+            database
+                .insert_session(&session)
+                .map_err(|error| format!("Could not save failed launch: {error}"))?;
+            outcome
+        }
+        Err(error) => {
+            session.status = GameSessionStatus::Failed;
+            session.ended_at = Some(gcc_database::timestamp_now());
+            session.details = serde_json::json!({ "reason": error.to_string() });
+            database.insert_session(&session).map_err(|db_error| {
+                format!("Launch failed ({error}); could not save failure: {db_error}")
+            })?;
+            LaunchOutcome::Failed {
+                game_id: id,
+                game_title: Some(game.title),
+                reason: error.to_string(),
+            }
+        }
+    };
+    let _ = app.emit("game-launch-lifecycle", outcome.clone());
+    Ok(outcome)
+}
+
+#[tauri::command]
 pub fn get_gamemode_config() -> Result<GameModeConfig, String> {
-    let mut launcher_guard = LAUNCHER.lock().map_err(|e| e.to_string())?;
+    let mut launcher_guard = LAUNCHER.lock().map_err(|error| error.to_string())?;
     if launcher_guard.is_none() {
         *launcher_guard = Some(LauncherService::new());
     }
@@ -94,12 +532,12 @@ pub fn get_gamemode_config() -> Result<GameModeConfig, String> {
         .unwrap()
         .game_mode
         .get_config()
-        .map_err(|e| e.to_string())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn update_gamemode_config(config: GameModeConfig) -> Result<(), String> {
-    let mut launcher_guard = LAUNCHER.lock().map_err(|e| e.to_string())?;
+    let mut launcher_guard = LAUNCHER.lock().map_err(|error| error.to_string())?;
     if launcher_guard.is_none() {
         *launcher_guard = Some(LauncherService::new());
     }
@@ -108,5 +546,5 @@ pub fn update_gamemode_config(config: GameModeConfig) -> Result<(), String> {
         .unwrap()
         .game_mode
         .update_config(&config)
-        .map_err(|e| e.to_string())
+        .map_err(|error| error.to_string())
 }

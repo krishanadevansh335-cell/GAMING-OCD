@@ -24,6 +24,8 @@ impl BootRouter for FallbackRouter {
     }
 
     fn schedule_reboot(&self, _target: OSHandoffTarget) -> Result<()> {
-        Err(GccError::Platform("Boot manager integration pending initialization".into()))
+        Err(GccError::Platform(
+            "Boot manager integration pending initialization".into(),
+        ))
     }
 }

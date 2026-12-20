@@ -3,9 +3,9 @@ pub mod journal;
 use gcc_core::{GccError, Result};
 pub use journal::{OperationRecord, SessionJournal, SessionState, JOURNAL_SCHEMA_VERSION};
 pub use platform_windows::{
-    detect_power_source, get_active_power_scheme, get_process_creation_time, guid_to_string,
-    restore_process_priority, set_active_power_scheme, set_process_priority, GameModeConfig,
-    PowerSource, ProcessFreezer, ProcessPriorityLevel, SuspendedSession, GUID_HIGH_PERFORMANCE,
+    detect_power_source, get_process_creation_time, restore_process_priority,
+    set_active_power_scheme, GameModeConfig, PowerSource, ProcessFreezer, ProcessPriorityLevel,
+    SuspendedSession,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
@@ -127,75 +127,27 @@ impl GameModeController {
         };
         journal.write_atomic()?;
 
-        // 2. Laptop-safe Power Plan transition (only on AC unless explicitly overridden)
+        // System mutations remain disabled until recovery failure handling and
+        // crash-window journaling are verified on Windows.
         if opts.switch_power_plan {
-            if power_source == PowerSource::Battery && !opts.allow_power_switch_on_battery {
-                journal.operations.push(OperationRecord {
-                    operation: "power_plan".into(),
-                    status: "skipped".into(),
-                    detail: "On battery power; preserving normal power plan".into(),
-                });
-            } else {
-                match get_active_power_scheme() {
-                    Ok(prior_guid) => {
-                        let target_guid = guid_to_string(&GUID_HIGH_PERFORMANCE);
-                        if prior_guid.eq_ignore_ascii_case(&target_guid) {
-                            journal.operations.push(OperationRecord {
-                                operation: "power_plan".into(),
-                                status: "skipped".into(),
-                                detail: "High Performance plan already active".into(),
-                            });
-                        } else {
-                            journal.prior_power_scheme_guid = Some(prior_guid);
-                            match set_active_power_scheme(&target_guid) {
-                                Ok(()) => {
-                                    journal.applied_power_scheme_guid = Some(target_guid.clone());
-                                    journal.operations.push(OperationRecord {
-                                        operation: "power_plan".into(),
-                                        status: "applied".into(),
-                                        detail: format!("Switched to {}", target_guid),
-                                    });
-                                }
-                                Err(e) => {
-                                    journal.operations.push(OperationRecord {
-                                        operation: "power_plan".into(),
-                                        status: "failed".into(),
-                                        detail: e.to_string(),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        journal.operations.push(OperationRecord {
-                            operation: "power_plan".into(),
-                            status: "unsupported".into(),
-                            detail: e.to_string(),
-                        });
-                    }
-                }
-            }
+            journal.operations.push(OperationRecord {
+                operation: "power_plan".into(),
+                status: "disabled".into(),
+                detail: "Automatic power-plan switching is disabled pending recovery safety work"
+                    .into(),
+            });
         }
 
-        // 3. Process Priority (defaults to Normal; AboveNormal/High only if requested)
+        // Process priority changes use the same incomplete recovery path, so do
+        // not apply them from an automatically started game session.
         if opts.priority != ProcessPriorityLevel::Normal {
-            match set_process_priority(opts.game_pid, opts.priority) {
-                Ok(prev) => {
-                    journal.prior_priority_class = Some(prev);
-                    journal.operations.push(OperationRecord {
-                        operation: "process_priority".into(),
-                        status: "applied".into(),
-                        detail: format!("Set priority to {:?}", opts.priority),
-                    });
-                }
-                Err(e) => {
-                    journal.operations.push(OperationRecord {
-                        operation: "process_priority".into(),
-                        status: "failed".into(),
-                        detail: e.to_string(),
-                    });
-                }
-            }
+            journal.operations.push(OperationRecord {
+                operation: "process_priority".into(),
+                status: "disabled".into(),
+                detail:
+                    "Automatic process-priority changes are disabled pending recovery safety work"
+                        .into(),
+            });
         }
 
         // 4. NVAPI DRS capability status (non-fatal best-effort)
@@ -206,16 +158,21 @@ impl GameModeController {
             detail: drs.detail,
         });
 
-        // 5. Freeze non-whitelisted background processes
-        let session = self
-            .freezer
-            .freeze_for_game(opts.game_pid, &opts.game_exe, &opts.candidate_exes)?;
-        journal.suspended_pids = session.suspended_pids.clone();
+        // Broad process suspension stays disabled until journal-before-change and
+        // process-identity recovery have been hardened and validated on Windows.
+        let session = SuspendedSession {
+            game_pid: opts.game_pid,
+            game_exe: opts.game_exe.clone(),
+            suspended_pids: vec![],
+            timestamp_epoch_secs: now_secs,
+        };
         journal.state = SessionState::Running;
         journal.operations.push(OperationRecord {
             operation: "process_suspend".into(),
-            status: "applied".into(),
-            detail: format!("Suspended {} background processes", journal.suspended_pids.len()),
+            status: "disabled".into(),
+            detail:
+                "Automatic background process suspension is disabled pending recovery safety work"
+                    .into(),
         });
         journal.write_atomic()?;
 
@@ -265,7 +222,7 @@ impl GameModeController {
                 candidate_exes,
                 owner: "tauri".into(),
                 priority: ProcessPriorityLevel::Normal,
-                switch_power_plan: true,
+                switch_power_plan: false,
                 allow_power_switch_on_battery: false,
             },
             true,
@@ -305,7 +262,7 @@ impl GameModeController {
     fn execute_recovery(journal: &SessionJournal) -> Result<SessionJournal> {
         let mut recovering = journal.clone();
         recovering.state = SessionState::Recovering;
-        let _ = recovering.write_atomic();
+        recovering.write_atomic()?;
 
         // 1. Resume suspended background processes in reverse order
         let freezer = ProcessFreezer::new();
@@ -315,20 +272,20 @@ impl GameModeController {
             suspended_pids: journal.suspended_pids.clone(),
             timestamp_epoch_secs: journal.start_time_epoch_secs,
         };
-        let _ = freezer.resume_session(&legacy_session);
+        freezer.resume_session(&legacy_session)?;
 
         // 2. Restore prior power scheme ONLY if GCC actually changed it
         if let (Some(ref prior), Some(_applied)) = (
             &journal.prior_power_scheme_guid,
             &journal.applied_power_scheme_guid,
         ) {
-            let _ = set_active_power_scheme(prior);
+            set_active_power_scheme(prior)?;
         }
 
         // 3. Restore prior game process priority if still running
         if let Some(prev_prio) = journal.prior_priority_class {
             if is_pid_matching_creation(journal.game_pid, journal.game_creation_time) {
-                let _ = restore_process_priority(journal.game_pid, prev_prio);
+                restore_process_priority(journal.game_pid, prev_prio)?;
             }
         }
 

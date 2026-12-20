@@ -56,9 +56,18 @@ pub enum TypedOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum VerifySpec {
-    PowerPlanActive { expected_guid: String },
-    RegistryEquals { hive: String, path: String, name: String },
-    ServiceStartupEquals { service_name: String, expected: String },
+    PowerPlanActive {
+        expected_guid: String,
+    },
+    RegistryEquals {
+        hive: String,
+        path: String,
+        name: String,
+    },
+    ServiceStartupEquals {
+        service_name: String,
+        expected: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,7 +227,11 @@ impl WindowsConfigEngine {
 
         let prior = get_active_power_scheme().ok();
         for op in &tweak.operations {
-            if let TypedOperation::PowerPlan { action, scheme_guid } = op {
+            if let TypedOperation::PowerPlan {
+                action,
+                scheme_guid,
+            } = op
+            {
                 if action == "set_active" {
                     set_active_power_scheme(scheme_guid)?;
                     let verified = get_active_power_scheme()?;

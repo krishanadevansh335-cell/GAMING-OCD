@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Cpu, MemoryStick, Zap } from 'lucide-react';
-import { mediaService, Metrics, PowerProfiles } from '../../services/mediaService';
+import { mediaService, MemReductStatus, Metrics, PowerProfiles } from '../../services/mediaService';
 
 export const LivePerformance: React.FC = () => {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
@@ -10,6 +10,9 @@ export const LivePerformance: React.FC = () => {
   const [changing, setChanging] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState('');
   const [trimming, setTrimming] = useState(false);
+  const [memReduct, setMemReduct] = useState<MemReductStatus | null>(null);
+  const [memReductBusy, setMemReductBusy] = useState(false);
+  const [memReductNotice, setMemReductNotice] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -27,6 +30,8 @@ export const LivePerformance: React.FC = () => {
     void poll();
     mediaService.powerProfiles().then(next => { if (mounted) setProfiles(next); })
       .catch(error => { if (mounted) setProfileError(String(error)); });
+    mediaService.memReductStatus().then(next => { if (mounted) setMemReduct(next); })
+      .catch(() => {});
     return () => { mounted = false; clearTimeout(timer); };
   }, []);
 
@@ -57,6 +62,23 @@ export const LivePerformance: React.FC = () => {
             <div className="h-2 overflow-hidden rounded-full bg-neutral-800"><div className="h-full rounded-full bg-cyan-400 transition-all" style={{ width: `${value ?? 0}%` }} /></div>
           </div>
         ))}
+      </div>
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+        <h3 className="font-bold text-white">Mem Reduct</h3>
+        <p className="my-2 text-sm text-neutral-400">Run the installed Windows utility's default system-memory cleanup. Cleanup can cause temporary paging and does not guarantee higher FPS.</p>
+        <p className="mb-3 break-all text-xs text-neutral-400">{memReduct?.available ? `Detected · ${memReduct.installation}` : 'Mem Reduct was not detected. Install it on Windows or add its folder to PATH, then reopen this page.'}</p>
+        <button disabled={!memReduct?.available || memReductBusy} onClick={async () => {
+          setMemReductBusy(true);
+          setMemReductNotice('');
+          try {
+            await mediaService.runMemReduct();
+            setMemReductNotice('Mem Reduct finished. Check its results for the amount cleaned.');
+          } catch (error) { setMemReductNotice(String(error)); }
+          finally { setMemReductBusy(false); }
+        }} className="rounded-lg border border-cyan-700 px-4 py-2 text-sm font-semibold text-cyan-300 disabled:opacity-40">
+          {memReductBusy ? 'Cleaning…' : 'Run Mem Reduct'}
+        </button>
+        {memReductNotice && <p role="status" className="mt-2 text-sm text-neutral-300">{memReductNotice}</p>}
       </div>
       <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
         <h3 className="font-bold text-white">Memory cleanup</h3>

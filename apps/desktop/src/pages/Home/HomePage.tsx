@@ -1,99 +1,85 @@
-import React from 'react';
-import { Play, Sparkles, ShieldCheck, Zap, PauseCircle, Activity } from 'lucide-react';
+import { ArrowRight, Gamepad2, Play, Sparkles } from 'lucide-react';
+import { navItems } from '../../components/navigation/Sidebar';
 import { useGameStore } from '../../stores/useGameStore';
+import { useRoomStore } from '../../stores/useRoomStore';
+import { useRecordingStore } from '../../stores/useRecordingStore';
+import { describeLaunchOutcome } from '../../services/libraryModel.mjs';
+import { useState } from 'react';
 
-export const HomePage: React.FC = () => {
-  const { games, launchCurrentGame, activeSession } = useGameStore();
-  const heroGame = games[0];
+export function HomePage() {
+  const { games, activeSession, launchCurrentGame, setActiveTab } = useGameStore();
+  const connected = useRoomStore(s => s.connected);
+  const recording = useRecordingStore(s => s.recording);
+  const [launchMessage, setLaunchMessage] = useState('');
+  const featured = games[0];
+
+  async function launch() {
+    if (!featured) return;
+    try {
+      const result = await launchCurrentGame(featured.id);
+      setLaunchMessage(describeLaunchOutcome(result));
+    } catch (error) { setLaunchMessage(String(error)); }
+  }
 
   return (
-    <div className="p-8 space-y-8">
-      {/* Active Game Mode Session Status Banner */}
-      {activeSession && (
-        <div className="p-4 rounded-xl border border-cyan-500/50 bg-cyan-950/40 text-cyan-200 flex items-center justify-between shadow-[0_0_20px_rgba(6,182,212,0.15)] animate-pulse">
-          <div className="flex items-center gap-3">
-            <Activity className="w-5 h-5 text-cyan-400" />
-            <div>
-              <div className="font-bold text-sm text-white">
-                Game Mode Active — {activeSession.game_title} (PID: {activeSession.pid})
-              </div>
-              <div className="text-xs text-cyan-300/80">
-                {activeSession.suspended_count} background applications suspended • Auto-resume watcher armed
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1 bg-cyan-500/20 rounded-lg border border-cyan-400/30">
-            <PauseCircle className="w-4 h-4 text-cyan-400" />
-            Zero-Loss Reversible Freeze
-          </div>
-        </div>
-      )}
-
-      {/* Hero Banner */}
-      {heroGame && (
-        <div className="relative rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-900/40 p-8 shadow-2xl">
-          <div className="absolute inset-0 bg-gradient-to-r from-neutral-950 via-neutral-950/80 to-transparent z-10" />
-          
-          <div className="relative z-20 max-w-xl space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5" />
-              Featured Title
-            </div>
-
-            <h1 className="text-4xl font-extrabold tracking-tight text-white">{heroGame.title}</h1>
-            <p className="text-neutral-400 text-sm leading-relaxed">
-              Ready to launch via {heroGame.platform}. Milestone 1 process isolation and auto-resume enabled.
-            </p>
-
-            <div className="flex items-center gap-4 pt-2">
-              <button 
-                onClick={() => launchCurrentGame(heroGame.id)}
-                className="flex items-center gap-2 px-6 py-3 bg-cyan-500 hover:bg-cyan-400 text-neutral-950 font-bold rounded-xl transition shadow-lg shadow-cyan-500/20 active:scale-95"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                Launch Game
-              </button>
-
-              <div className="flex items-center gap-2 text-xs text-neutral-400 bg-neutral-900/80 px-3 py-2 rounded-lg border border-neutral-800">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Anti-Cheat Whitelisted</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Quick Dashboard Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/40">
-          <div className="flex items-center gap-3 text-cyan-400 mb-2">
-            <Zap className="w-5 h-5" />
-            <h3 className="font-semibold text-sm text-neutral-200">Session Lifecycle</h3>
-          </div>
-          <p className="text-2xl font-bold text-neutral-100">
-            {activeSession ? 'Monitoring' : 'Standby'}
+    <div className="gcc-home">
+      <div className="gcc-home-art" aria-hidden="true" />
+      <div className="gcc-home-content">
+        {activeSession && <div className="gcc-home-panel border border-cyan-700" role="status">
+          <p className="font-semibold text-cyan-300">Launch · {'game_title' in activeSession ? activeSession.game_title : activeSession.game_id}</p>
+          <p className="mt-1 text-xs text-neutral-400">
+            {describeLaunchOutcome(activeSession)}
           </p>
-          <p className="text-xs text-neutral-400 mt-1">Zero manual resume needed upon exit</p>
-        </div>
-
-        <div className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/40">
-          <div className="flex items-center gap-3 text-emerald-400 mb-2">
-            <ShieldCheck className="w-5 h-5" />
-            <h3 className="font-semibold text-sm text-neutral-200">Process Guard</h3>
+        </div>}
+        <section className="gcc-home-hero">
+          <span className="gcc-badge">GAMING-OCD · v0.1</span>
+          <h1>Welcome to GCC</h1>
+          <p>Your gaming control center. Launch games, join voice rooms and manage your gaming setup in one place.</p>
+          <div className="gcc-hero-actions">
+            <button className="gcc-button gcc-button-primary" onClick={() => setActiveTab('library')}>
+              <Gamepad2 size={18} /> Game Launcher <ArrowRight size={16} />
+            </button>
+            <button className="gcc-button gcc-button-secondary" onClick={() => setActiveTab('audio')}>Audio Studio</button>
           </div>
-          <p className="text-2xl font-bold text-neutral-100">Whitelist Armed</p>
-          <p className="text-xs text-neutral-400 mt-1">Audio, Shell & Driver stacks protected</p>
-        </div>
+        </section>
 
-        <div className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/40">
-          <div className="flex items-center gap-3 text-purple-400 mb-2">
-            <Sparkles className="w-5 h-5" />
-            <h3 className="font-semibold text-sm text-neutral-200">Reversibility Lock</h3>
+        <section className="space-y-3" aria-labelledby="quick-access">
+          <h2 id="quick-access" className="gcc-section-title">Quick Access</h2>
+          <div className="gcc-quick-grid">
+            {navItems.filter(item => item.id !== 'home').map(({ id, label, icon: Icon }) => (
+              <button key={id} onClick={() => setActiveTab(id)} className="gcc-quick-card">
+                <Icon size={29} strokeWidth={1.7} />{label}
+              </button>
+            ))}
           </div>
-          <p className="text-2xl font-bold text-neutral-100">Crash-Safe</p>
-          <p className="text-xs text-neutral-400 mt-1">Recovery lockfile written to AppData</p>
-        </div>
+        </section>
+
+        <section className="space-y-3" aria-labelledby="dashboard-heading">
+          <h2 id="dashboard-heading" className="gcc-section-title">Dashboard</h2>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="gcc-home-panel">
+              <div className="mb-2 flex items-center gap-2 text-cyan-300"><Gamepad2 size={18} /> Library</div>
+              <p className="text-2xl font-bold text-white">{games.length}</p>
+              <p className="text-xs text-neutral-400">Saved library entries</p>
+            </div>
+            <div className="gcc-home-panel">
+              <div className="mb-2 flex items-center gap-2 text-cyan-300"><Sparkles size={18} /> Session</div>
+              <p className="text-xl font-bold text-white">{activeSession?.status === 'running' ? 'Running' : activeSession ? activeSession.status.replace('_', ' ') : 'Standby'}</p>
+              <p className="text-xs text-neutral-400">{activeSession && 'game_title' in activeSession ? activeSession.game_title : 'No active game session reported'}</p>
+            </div>
+            <div className="gcc-home-panel">
+              <div className="mb-2 flex items-center gap-2 text-cyan-300"><Sparkles size={18} /> Studio</div>
+              <p className="text-xl font-bold text-white">{recording ? 'Recording' : connected ? 'Voice connected' : 'Standby'}</p>
+              <p className="text-xs text-neutral-400">Audio and capture status</p>
+            </div>
+          </div>
+          {featured && <div className="gcc-home-panel flex flex-wrap items-center justify-between gap-3">
+            <div><p className="text-xs uppercase tracking-wider text-neutral-400">Featured from library</p><h3 className="font-bold text-white">{featured.title}</h3></div>
+            <button className="gcc-button gcc-button-primary" onClick={() => void launch()}><Play size={16} /> Launch game</button>
+          </div>}
+          {launchMessage && <p role="status" className="text-sm text-neutral-300">{launchMessage}</p>}
+        </section>
       </div>
     </div>
   );
-};
+}

@@ -1,40 +1,61 @@
-use gcc_core::{ExecutionTarget, GameEntry, PlatformId, Result};
+use gcc_core::{
+    ExecutionTarget, GameEntry, GameId, GameMetadata, LaunchAction, LibraryScanResult, PlatformId,
+    ProviderCapabilities, ProviderGameId, ProviderId, ProviderReport, ProviderScanError, Result,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 mod stores;
-pub use stores::{scan_installed_games, EpicScanner, HeroicScanner};
+pub use stores::{EpicScanner, HeroicScanner};
 
-pub trait GameScanner: Send + Sync {
-    fn platform(&self) -> PlatformId;
-    fn scan(&self) -> Result<Vec<GameEntry>>;
+pub trait GameProvider: Send + Sync {
+    fn id(&self) -> ProviderId;
+    fn capabilities(&self) -> ProviderCapabilities;
+    fn discover_installed(&self) -> Result<Vec<GameEntry>>;
+
+    fn validate_installation(&self, game: &GameEntry) -> Result<bool> {
+        Ok(game
+            .install_directory
+            .as_deref()
+            .is_some_and(|path| Path::new(path).is_dir()))
+    }
+
+    fn launch_action(&self, game: &GameEntry) -> Result<LaunchAction> {
+        Ok(game.launch_action.clone())
+    }
 }
 
 pub struct SteamScanner;
 
-impl GameScanner for SteamScanner {
-    fn platform(&self) -> PlatformId {
-        PlatformId::Steam
+impl GameProvider for SteamScanner {
+    fn id(&self) -> ProviderId {
+        ProviderId::Steam
     }
 
-    fn scan(&self) -> Result<Vec<GameEntry>> {
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            discover_installed: true,
+            launch: true,
+            ..ProviderCapabilities::default()
+        }
+    }
+
+    fn discover_installed(&self) -> Result<Vec<GameEntry>> {
         let mut games = Vec::new();
         let mut seen_appids = HashSet::new();
 
-        let library_roots = Self::discover_library_roots();
+        let library_roots = Self::discover_library_roots()?;
         for root in library_roots {
             let steamapps = root.join("steamapps");
             if !steamapps.is_dir() {
                 continue;
             }
 
-            let Ok(entries) = fs::read_dir(&steamapps) else {
-                continue;
-            };
+            let entries = fs::read_dir(&steamapps)?;
 
-            for entry in entries.flatten() {
-                let path = entry.path();
+            for entry in entries {
+                let path = entry?.path();
                 let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
@@ -43,8 +64,8 @@ impl GameScanner for SteamScanner {
                     continue;
                 }
 
-                if let Some(game) = Self::parse_appmanifest(&path, &steamapps) {
-                    if seen_appids.insert(game.id.clone()) {
+                if let Some(game) = Self::parse_appmanifest(&path, &steamapps)? {
+                    if seen_appids.insert(game.provider_game_id.external_id.clone()) {
                         games.push(game);
                     }
                 }
@@ -59,19 +80,18 @@ impl GameScanner for SteamScanner {
 impl SteamScanner {
     /// Finds the primary Steam installation folder and parses `libraryfolders.vdf`
     /// to collect all Steam library roots on the machine.
-    pub fn discover_library_roots() -> Vec<PathBuf> {
+    pub fn discover_library_roots() -> Result<Vec<PathBuf>> {
         let mut roots = Vec::new();
         let mut seen = HashSet::new();
 
         if let Some(steam_root) = Self::find_steam_root() {
             let vdf_path = steam_root.join("steamapps").join("libraryfolders.vdf");
             if vdf_path.is_file() {
-                if let Ok(content) = fs::read_to_string(&vdf_path) {
-                    for lib_path in Self::parse_library_folders_vdf(&content) {
-                        let normalized = lib_path.to_string_lossy().to_lowercase();
-                        if lib_path.is_dir() && seen.insert(normalized) {
-                            roots.push(lib_path);
-                        }
+                let content = fs::read_to_string(&vdf_path)?;
+                for lib_path in Self::parse_library_folders_vdf(&content) {
+                    let normalized = lib_path.to_string_lossy().to_lowercase();
+                    if lib_path.is_dir() && seen.insert(normalized) {
+                        roots.push(lib_path);
                     }
                 }
             }
@@ -82,7 +102,7 @@ impl SteamScanner {
             }
         }
 
-        roots
+        Ok(roots)
     }
 
     fn find_steam_root() -> Option<PathBuf> {
@@ -154,9 +174,16 @@ impl SteamScanner {
         paths
     }
 
-    fn parse_appmanifest(manifest_path: &Path, steamapps_dir: &Path) -> Option<GameEntry> {
-        let content = fs::read_to_string(manifest_path).ok()?;
+    fn parse_appmanifest(manifest_path: &Path, steamapps_dir: &Path) -> Result<Option<GameEntry>> {
+        let content = match fs::read_to_string(manifest_path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self::parse_appmanifest_content(&content, steamapps_dir))
+    }
 
+    fn parse_appmanifest_content(content: &str, steamapps_dir: &Path) -> Option<GameEntry> {
         let mut appid = None;
         let mut name = None;
         let mut installdir = None;
@@ -191,16 +218,23 @@ impl SteamScanner {
             ExecutionTarget::NativeLinux
         };
 
+        let provider_game_id = ProviderGameId::new(ProviderId::Steam, appid.clone());
         Some(GameEntry {
-            id: format!("steam_{}", appid),
+            id: GameId::for_provider_game(&provider_game_id),
+            provider_game_id,
             title,
             platform: PlatformId::Steam,
-            executable_path: Some(format!("steam://rungameid/{}", appid)),
+            launcher: Some("Steam".into()),
+            launch_action: LaunchAction::StoreUri {
+                uri: format!("steam://rungameid/{appid}"),
+            },
             install_directory: valid_install_dir.map(|p| p.to_string_lossy().into_owned()),
             launch_arguments: vec![],
             target,
             is_favorite: false,
-            banner_image: None,
+            is_installed: true,
+            legacy_ids: vec![format!("steam_{appid}")],
+            metadata: GameMetadata::default(),
         })
     }
 
@@ -242,6 +276,211 @@ impl SteamScanner {
     }
 }
 
+pub struct ManualProvider;
+
+impl ManualProvider {
+    pub fn import(&self, executable: &Path, title: Option<&str>) -> Result<GameEntry> {
+        if !executable.is_file() {
+            return Err(gcc_core::GccError::LibraryScan(format!(
+                "Selected game executable does not exist: {}",
+                executable.display()
+            )));
+        }
+        #[cfg(target_os = "windows")]
+        if !executable
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+        {
+            return Err(gcc_core::GccError::LibraryScan(
+                "Select a Windows game executable with the .exe extension.".into(),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if executable.metadata()?.permissions().mode() & 0o111 == 0 {
+                return Err(gcc_core::GccError::LibraryScan(
+                    "Selected Linux game file is not executable.".into(),
+                ));
+            }
+        }
+        let name = title
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                executable
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(ToOwned::to_owned)
+            })
+            .ok_or_else(|| {
+                gcc_core::GccError::LibraryScan(
+                    "Could not determine a title for the selected executable.".into(),
+                )
+            })?;
+        let identity_path = executable
+            .canonicalize()
+            .unwrap_or_else(|_| executable.to_path_buf())
+            .to_string_lossy()
+            .into_owned();
+        #[cfg(target_os = "windows")]
+        let external_id = identity_path.to_lowercase();
+        #[cfg(not(target_os = "windows"))]
+        let external_id = identity_path;
+        let provider_game_id = ProviderGameId::new(ProviderId::Manual, external_id);
+        Ok(GameEntry {
+            id: GameId::for_provider_game(&provider_game_id),
+            provider_game_id,
+            title: name,
+            platform: PlatformId::Manual,
+            launcher: Some("GAMING-OCD".into()),
+            launch_action: LaunchAction::Executable {
+                path: executable.to_string_lossy().into_owned(),
+            },
+            install_directory: executable
+                .parent()
+                .map(|path| path.to_string_lossy().into_owned()),
+            launch_arguments: vec![],
+            target: if cfg!(target_os = "windows") {
+                ExecutionTarget::NativeWindows
+            } else {
+                ExecutionTarget::NativeLinux
+            },
+            is_favorite: false,
+            is_installed: true,
+            legacy_ids: Vec::new(),
+            metadata: GameMetadata::default(),
+        })
+    }
+}
+
+impl GameProvider for ManualProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId::Manual
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            launch: true,
+            import_manual_game: true,
+            ..ProviderCapabilities::default()
+        }
+    }
+
+    fn discover_installed(&self) -> Result<Vec<GameEntry>> {
+        Ok(Vec::new())
+    }
+
+    fn validate_installation(&self, game: &GameEntry) -> Result<bool> {
+        match &game.launch_action {
+            LaunchAction::Executable { path } => Ok(Path::new(path).is_file()),
+            _ => Ok(false),
+        }
+    }
+}
+
+pub fn scan_installed_games() -> LibraryScanResult {
+    let providers: [&dyn GameProvider; 4] =
+        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    scan_providers(&providers)
+}
+
+pub fn provider_capabilities() -> Vec<ProviderReport> {
+    let providers: [&dyn GameProvider; 4] =
+        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    providers
+        .iter()
+        .map(|provider| ProviderReport {
+            provider: provider.id(),
+            capabilities: provider.capabilities(),
+        })
+        .collect()
+}
+
+fn scan_providers(providers: &[&dyn GameProvider]) -> LibraryScanResult {
+    let mut games = Vec::new();
+    let mut errors = Vec::new();
+    let mut scanned_providers = Vec::new();
+    let provider_capabilities = providers
+        .iter()
+        .map(|provider| ProviderReport {
+            provider: provider.id(),
+            capabilities: provider.capabilities(),
+        })
+        .collect();
+    let mut identities = HashSet::new();
+    for provider in providers {
+        match provider.discover_installed() {
+            Ok(discovered) => {
+                scanned_providers.push(provider.id());
+                for mut game in discovered {
+                    if game.provider_game_id.provider != provider.id() {
+                        errors.push(ProviderScanError {
+                            provider: provider.id(),
+                            message: format!(
+                                "Provider returned an identity scoped to {}.",
+                                game.provider_game_id.provider.as_str()
+                            ),
+                        });
+                        continue;
+                    }
+                    if game.id != GameId::for_provider_game(&game.provider_game_id) {
+                        errors.push(ProviderScanError {
+                            provider: provider.id(),
+                            message: format!(
+                                "Provider returned an unstable GCC identity for {}.",
+                                game.title
+                            ),
+                        });
+                        continue;
+                    }
+                    let identity = (
+                        game.provider_game_id.provider,
+                        game.provider_game_id.external_id.clone(),
+                    );
+                    if identities.insert(identity) {
+                        match provider.validate_installation(&game) {
+                            Ok(is_installed) => game.is_installed = is_installed,
+                            Err(error) => {
+                                errors.push(ProviderScanError {
+                                    provider: provider.id(),
+                                    message: format!("Could not check installation state: {error}"),
+                                });
+                                game.is_installed = false;
+                            }
+                        }
+                        match provider.launch_action(&game) {
+                            Ok(action) => game.launch_action = action,
+                            Err(error) => {
+                                let reason = format!("Could not resolve launch action: {error}");
+                                errors.push(ProviderScanError {
+                                    provider: provider.id(),
+                                    message: format!("{}: {reason}", game.title),
+                                });
+                                game.launch_action = LaunchAction::Unsupported { reason };
+                            }
+                        }
+                        games.push(game);
+                    }
+                }
+            }
+            Err(error) => errors.push(ProviderScanError {
+                provider: provider.id(),
+                message: error.to_string(),
+            }),
+        }
+    }
+    games.sort_by_cached_key(|game| game.title.to_lowercase());
+    LibraryScanResult {
+        games,
+        provider_capabilities,
+        scanned_providers,
+        provider_errors: errors,
+    }
+}
+
 /// Discovers candidate `.exe` filenames inside a game's installation directory
 /// (depth up to 2 subdirectories), ignoring uninstallers and redistributables.
 pub fn discover_game_executables(install_dir: &Path) -> Vec<String> {
@@ -278,5 +517,141 @@ fn collect_exes(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<String
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    struct GoodProvider;
+    impl GameProvider for GoodProvider {
+        fn id(&self) -> ProviderId {
+            ProviderId::Steam
+        }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::default()
+        }
+        fn discover_installed(&self) -> Result<Vec<GameEntry>> {
+            let provider_game_id = ProviderGameId::new(ProviderId::Steam, "1");
+            Ok(vec![GameEntry {
+                id: GameId::for_provider_game(&provider_game_id),
+                provider_game_id,
+                title: "Example".into(),
+                platform: PlatformId::Steam,
+                launcher: None,
+                launch_action: LaunchAction::StoreUri {
+                    uri: "steam://run/1".into(),
+                },
+                install_directory: None,
+                launch_arguments: Vec::new(),
+                target: ExecutionTarget::Unknown,
+                is_favorite: false,
+                is_installed: true,
+                legacy_ids: Vec::new(),
+                metadata: GameMetadata::default(),
+            }])
+        }
+    }
+
+    struct BrokenProvider;
+    impl GameProvider for BrokenProvider {
+        fn id(&self) -> ProviderId {
+            ProviderId::Epic
+        }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::default()
+        }
+        fn discover_installed(&self) -> Result<Vec<GameEntry>> {
+            Err(gcc_core::GccError::LibraryScan("fixture failure".into()))
+        }
+    }
+
+    struct DuplicateSteamProvider;
+    impl GameProvider for DuplicateSteamProvider {
+        fn id(&self) -> ProviderId {
+            ProviderId::Steam
+        }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::default()
+        }
+        fn discover_installed(&self) -> Result<Vec<GameEntry>> {
+            let provider_game_id = ProviderGameId::new(ProviderId::Steam, "1");
+            Ok(vec![GameEntry {
+                id: GameId::for_provider_game(&provider_game_id),
+                provider_game_id,
+                title: "Duplicate title".into(),
+                platform: PlatformId::Steam,
+                launcher: None,
+                launch_action: LaunchAction::StoreUri {
+                    uri: "steam://run/1".into(),
+                },
+                install_directory: Some(std::env::current_dir().unwrap().to_string_lossy().into()),
+                launch_arguments: Vec::new(),
+                target: ExecutionTarget::Unknown,
+                is_favorite: false,
+                is_installed: true,
+                legacy_ids: Vec::new(),
+                metadata: GameMetadata::default(),
+            }])
+        }
+    }
+
+    #[test]
+    fn one_provider_failure_keeps_other_games_and_reports_the_error() {
+        let providers: [&dyn GameProvider; 2] = [&GoodProvider, &BrokenProvider];
+        let result = scan_providers(&providers);
+        assert_eq!(result.games.len(), 1);
+        assert_eq!(result.provider_errors.len(), 1);
+        assert_eq!(result.provider_errors[0].provider, ProviderId::Epic);
+        assert_eq!(result.scanned_providers, vec![ProviderId::Steam]);
+        assert_eq!(result.provider_capabilities.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_provider_identity_is_not_merged_by_title() {
+        let providers: [&dyn GameProvider; 2] = [&GoodProvider, &DuplicateSteamProvider];
+        let result = scan_providers(&providers);
+        assert_eq!(result.games.len(), 1);
+        assert_eq!(result.games[0].title, "Example");
+    }
+
+    #[test]
+    fn steam_manifest_fixtures_accept_valid_and_skip_missing_or_malformed_installs() {
+        let root = std::env::temp_dir().join(format!("gcc-steam-fixture-{}", uuid::Uuid::new_v4()));
+        let steamapps = root.join("steamapps");
+        let install = steamapps.join("common/Example Game");
+        fs::create_dir_all(&install).unwrap();
+        let manifest = "\"AppState\"\n{\n\"appid\" \"1172470\"\n\"name\" \"Example Game\"\n\"installdir\" \"Example Game\"\n}";
+        let game = SteamScanner::parse_appmanifest_content(manifest, &steamapps).unwrap();
+        assert_eq!(game.provider_game_id.external_id, "1172470");
+        assert!(SteamScanner::parse_appmanifest_content("malformed", &steamapps).is_none());
+        assert!(SteamScanner::parse_appmanifest_content(
+            "\"appid\" \"2\"\n\"name\" \"Missing\"\n\"installdir\" \"No such folder\"",
+            &steamapps,
+        )
+        .is_none());
+        let unreadable_manifest = steamapps.join("unreadable.acf");
+        fs::create_dir(&unreadable_manifest).unwrap();
+        assert!(SteamScanner::parse_appmanifest(&unreadable_manifest, &steamapps).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn manual_import_rejects_missing_files_and_uses_the_file_name_as_title() {
+        let provider = ManualProvider;
+        let missing = std::env::temp_dir().join("gcc-manual-import-missing-game-file");
+        assert!(provider.import(&missing, None).is_err());
+        let path = std::env::current_exe().unwrap();
+        let game = provider.import(&path, None).unwrap();
+        assert_eq!(game.title, path.file_stem().unwrap().to_string_lossy());
+        assert!(matches!(
+            game.launch_action,
+            LaunchAction::Executable { .. }
+        ));
+        assert_eq!(
+            provider.import(&path, None).unwrap().provider_game_id,
+            game.provider_game_id
+        );
     }
 }

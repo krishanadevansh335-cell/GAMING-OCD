@@ -7,18 +7,25 @@ export const PerformancePage: React.FC = () => {
   const [keepRunning, setKeepRunning] = useState<string[]>([]);
   const [newExe, setNewExe] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
   useEffect(() => {
     tauriBridge.getGameModeConfig().then((cfg) => {
       setKeepRunning(cfg.keep_running);
-    });
+    }).catch((error) => setErrorNotice(String(error)));
   }, []);
 
   const persistList = async (updated: string[]) => {
     setKeepRunning(updated);
-    await tauriBridge.updateGameModeConfig({ keep_running: updated });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 1800);
+    setErrorNotice(null);
+    try {
+      await tauriBridge.updateGameModeConfig({ keep_running: updated });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 1800);
+    } catch (error) {
+      setErrorNotice(String(error));
+      setKeepRunning(keepRunning);
+    }
   };
 
   const handleAddExe = async (e: React.FormEvent) => {
@@ -34,15 +41,17 @@ export const PerformancePage: React.FC = () => {
   };
 
   return (
-    <div className="p-8 space-y-8">
-      <div>
+    <div className="gcc-content-page gcc-performance-page">
+      <header className="gcc-page-header">
         <h2 className="text-2xl font-bold tracking-tight text-white">Performance &amp; Game Mode</h2>
         <p className="text-sm text-neutral-400">
           Configure power profiles and manage persistent processes kept running during Game Mode
         </p>
-      </div>
+      </header>
 
       <LivePerformance />
+
+      {errorNotice && <p className="rounded-lg border border-rose-900/60 bg-rose-950/30 p-3 text-sm text-rose-300" role="alert">{errorNotice}</p>}
 
       {/* Persistent keep_running Whitelist Editor */}
       <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-6 space-y-4">
@@ -52,7 +61,7 @@ export const PerformancePage: React.FC = () => {
             <div>
               <h3 className="font-bold text-neutral-100">Always Keep Running (Whitelist)</h3>
               <p className="text-xs text-neutral-400">
-                Persisted in <code className="text-cyan-400">%LOCALAPPDATA%\gaming-ocd\config.json</code>. These apps (Discord voice, Steam, etc.) are never suspended.
+                Persisted in <code className="text-cyan-400">%LOCALAPPDATA%\gaming-ocd\config.json</code>. Automatic background-process suspension is currently disabled while recovery safety is being hardened.
               </p>
             </div>
           </div>

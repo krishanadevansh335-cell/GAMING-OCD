@@ -1,21 +1,13 @@
-import React, { useMemo, useState } from 'react';
-import { Gamepad2, Heart, Library, Play, RefreshCw, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FilePlus2, Gamepad2, Heart, Library, Play, RefreshCw, Search, X } from 'lucide-react';
 import { useGameStore } from '../../stores/useGameStore';
 import { tauriBridge } from '../../services/tauriBridge';
 import { Game, Platform } from '../../types/game';
+import { HeroicLauncherStatus } from '../../services/tauriBridge';
+import { describeLaunchOutcome, filterGames } from '../../services/libraryModel.mjs';
 
 const platforms: Platform[] = ['Steam', 'Epic', 'Gog', 'Heroic', 'Manual'];
 const platformLabel = (platform: Platform) => platform === 'Gog' ? 'GOG' : platform;
-const favoriteKey = 'gaming-ocd.launcher.favorites';
-
-function readFavorites(): string[] {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]');
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
   game: Game;
@@ -25,7 +17,7 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
   onLaunch: () => void;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
-  const steamId = game.platform === 'Steam' ? /^steam_(\d+)$/.exec(game.id)?.[1] : undefined;
+  const steamId = game.platform === 'Steam' ? game.provider_game_id.external_id : undefined;
   const art = steamId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/header.jpg` : undefined;
   return (
     <article className="group overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900/80 transition hover:border-cyan-700/70">
@@ -35,7 +27,7 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
           <img src={art} alt="" onError={() => setImageFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
         )}
         <span className="absolute bottom-3 left-3 rounded-md border border-white/15 bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">
-          {platformLabel(game.platform)}
+          {game.launcher === 'Heroic' ? `Heroic · ${platformLabel(game.platform)}` : platformLabel(game.platform)}
         </span>
         <button
           aria-label={favorite ? `Remove ${game.title} from favorites` : `Add ${game.title} to favorites`}
@@ -49,11 +41,11 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
       <div className="flex items-center justify-between gap-3 p-4">
         <div className="min-w-0">
           <h3 className="truncate text-base font-bold text-white" title={game.title}>{game.title}</h3>
-          <p className="mt-1 text-xs text-neutral-400">Installed · {platformLabel(game.platform)}</p>
+          <p className="mt-1 text-xs text-neutral-400">{game.is_installed ? 'Installed' : 'Install not detected'} · {platformLabel(game.platform)}{game.launcher === 'Heroic' ? ' via Heroic' : ''}</p>
         </div>
         <button
           onClick={onLaunch}
-          disabled={launching || !tauriBridge.isDesktop}
+          disabled={launching || !tauriBridge.isDesktop || !game.is_installed}
           title={!tauriBridge.isDesktop ? 'Launch is available in the desktop app' : undefined}
           className="flex shrink-0 items-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-neutral-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -65,34 +57,55 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
 }
 
 export const LibraryPage: React.FC = () => {
-  const { games, isLoading, libraryError, loadGames } = useGameStore();
+  const { games, sessions, isLoading, libraryError, providerErrors, loadGames, refreshGames, launchCurrentGame, setFavorite } = useGameStore();
   const [query, setQuery] = useState('');
   const [platform, setPlatform] = useState<Platform | 'All'>('All');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const [launching, setLaunching] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [sort, setSort] = useState<'az' | 'za'>('az');
+  const [heroicStatus, setHeroicStatus] = useState<HeroicLauncherStatus | null>(null);
+  const [heroicBusy, setHeroicBusy] = useState(false);
+  const [heroicMessage, setHeroicMessage] = useState('');
+  const [importing, setImporting] = useState(false);
 
-  const visible = useMemo(() => games
-    .filter(game => (platform === 'All' || game.platform === platform)
-      && (!favoritesOnly || favorites.includes(game.id))
-      && game.title.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => (sort === 'az' ? 1 : -1) * a.title.localeCompare(b.title)),
-  [games, platform, favoritesOnly, favorites, query, sort]);
+  useEffect(() => {
+    if (tauriBridge.isDesktop) {
+      void tauriBridge.getHeroicStatus().then(setHeroicStatus)
+        .catch(() => setHeroicStatus({ available: false, installation: null }));
+    }
+  }, []);
 
-  function toggleFavorite(id: string) {
-    const next = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
-    setFavorites(next);
-    try { localStorage.setItem(favoriteKey, JSON.stringify(next)); } catch { /* Storage may be unavailable. */ }
+  const visible = useMemo(() => filterGames(games, { platform, favoritesOnly, query, sort }),
+    [games, platform, favoritesOnly, query, sort]);
+
+  async function openHeroic() {
+    setHeroicBusy(true);
+    setHeroicMessage('');
+    try {
+      await tauriBridge.openHeroicLauncher();
+      setHeroicMessage('Heroic opened.');
+    } catch (error) {
+      setHeroicMessage(String(error));
+    } finally {
+      setHeroicBusy(false);
+    }
+  }
+
+  async function toggleFavorite(game: Game) {
+    try {
+      await setFavorite(game, !game.is_favorite);
+    } catch (error) {
+      setNotice({ text: `Could not save favorite: ${String(error)}`, error: true });
+    }
   }
 
   async function launch(game: Game) {
     setLaunching(game.id);
     setNotice(null);
     try {
-      await tauriBridge.openLibraryGame(game.id);
-      setNotice({ text: `Launch requested for ${game.title}.`, error: false });
+      const result = await launchCurrentGame(game.id);
+      setNotice({ text: describeLaunchOutcome(result), error: result.status === 'failed' });
     } catch (error) {
       setNotice({ text: String(error), error: true });
     } finally {
@@ -100,23 +113,50 @@ export const LibraryPage: React.FC = () => {
     }
   }
 
+  async function importGame() {
+    setImporting(true);
+    setNotice(null);
+    try {
+      const path = await tauriBridge.chooseManualGameExecutable();
+      if (!path) return;
+      const imported = await tauriBridge.importManualGame(path);
+      await loadGames();
+      setNotice({ text: `Added ${imported.title} to your library.`, error: false });
+    } catch (error) {
+      setNotice({ text: `Could not import game: ${String(error)}`, error: true });
+    } finally {
+      setImporting(false);
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-6 p-5 md:p-8">
-      <header className="relative overflow-hidden rounded-2xl border border-cyan-900/60 bg-gradient-to-r from-slate-900 via-neutral-900 to-cyan-950 p-6 md:p-8">
+      <header className="gcc-library-hero relative overflow-hidden rounded-2xl border border-cyan-900/60 p-6 md:p-8">
         <div className="pointer-events-none absolute -right-8 -top-12 text-cyan-400/10">
           <Gamepad2 className="h-48 w-48" />
         </div>
-        <div className="relative">
+        <div className="relative flex flex-wrap items-end justify-between gap-4">
+          <div>
           <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">
             <Library className="h-4 w-4" /> Game center
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-white md:text-4xl">Game Launcher</h1>
           <p className="mt-2 max-w-lg text-sm text-neutral-300">Browse and launch your installed games from Steam, Epic and Heroic in one library.</p>
+          </div>
+          <div className="flex flex-col items-start gap-1.5">
+            {tauriBridge.isDesktop && <button type="button" onClick={() => void openHeroic()} disabled={!heroicStatus?.available || heroicBusy}
+              title={heroicStatus?.installation ?? 'Heroic was not detected'}
+              className="gcc-button gcc-button-secondary disabled:cursor-not-allowed disabled:opacity-50">
+              {heroicBusy ? 'Opening Heroic…' : heroicStatus?.available ? 'Open Heroic' : 'Heroic not detected'}
+            </button>}
+            {heroicMessage && <span role="status" className="max-w-56 text-xs text-neutral-300">{heroicMessage}</span>}
+          </div>
         </div>
       </header>
 
-      {!tauriBridge.isDesktop && <p className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">Browser preview · Sample games are shown. Open the desktop app to scan and launch installed games.</p>}
+      {!tauriBridge.isDesktop && <p className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">Browser preview · Game discovery, import, and launch use the desktop app.</p>}
       {libraryError && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm text-red-200">Library scan failed: {libraryError}</p>}
+      {providerErrors.map(error => <p key={error.provider} role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">{error.provider} scan failed: {error.message}</p>)}
       {notice && (
         <div role="status" className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${notice.error ? 'border-red-800 bg-red-950/40 text-red-200' : 'border-emerald-800 bg-emerald-950/40 text-emerald-200'}`}>
           {notice.text}<button aria-label="Dismiss message" onClick={() => setNotice(null)}><X className="h-4 w-4" /></button>
@@ -134,13 +174,17 @@ export const LibraryPage: React.FC = () => {
             className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold ${favoritesOnly ? 'border-pink-500/50 bg-pink-950/40 text-pink-300' : 'border-neutral-800 bg-neutral-900 text-neutral-300'}`}>
             <Heart className="h-4 w-4" /> Favorites
           </button>
-          <button onClick={() => void loadGames()} disabled={isLoading} className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm font-semibold text-neutral-300 hover:text-white disabled:opacity-50">
+          <button onClick={() => void refreshGames()} disabled={isLoading} className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm font-semibold text-neutral-300 hover:text-white disabled:opacity-50">
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} /> Rescan
+          </button>
+          <button onClick={() => void importGame()} disabled={importing || !tauriBridge.isDesktop} title={!tauriBridge.isDesktop ? 'Manual import is available in the desktop app' : undefined}
+            className="flex items-center gap-2 rounded-xl border border-cyan-800/70 bg-cyan-950/30 px-3 py-2.5 text-sm font-semibold text-cyan-200 hover:bg-cyan-900/40 disabled:cursor-not-allowed disabled:opacity-50">
+            <FilePlus2 className="h-4 w-4" /> {importing ? 'Importing…' : 'Add game'}
           </button>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2" aria-label="Filter by store">
-            {(['All', ...platforms.filter(p => games.some(game => game.platform === p) || platform === p)] as const).map(p => (
+            {(['All', ...platforms.filter(p => games.some(game => game.platform === p || (p === 'Heroic' && game.launcher === 'Heroic')) || platform === p)] as const).map(p => (
               <button key={p} aria-pressed={platform === p} onClick={() => setPlatform(p)}
                 className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${platform === p ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300' : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-white'}`}>
                 {p === 'All' ? 'All stores' : platformLabel(p)}
@@ -159,8 +203,8 @@ export const LibraryPage: React.FC = () => {
       </div>
       {isLoading && games.length === 0 ? <p className="text-neutral-400">Scanning installed games…</p> : visible.length ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {visible.map(game => <GameCard key={game.id} game={game} favorite={favorites.includes(game.id)}
-            launching={launching === game.id} onFavorite={() => toggleFavorite(game.id)} onLaunch={() => void launch(game)} />)}
+          {visible.map(game => <GameCard key={game.id} game={game} favorite={game.is_favorite}
+            launching={launching === game.id} onFavorite={() => void toggleFavorite(game)} onLaunch={() => void launch(game)} />)}
         </div>
       ) : (
         <div className="rounded-2xl border border-dashed border-neutral-700 p-8 text-center">
@@ -169,6 +213,29 @@ export const LibraryPage: React.FC = () => {
           <p className="mt-2 text-sm text-neutral-400">{games.length ? 'Try another search or store filter.' : 'Install a game with Steam, Epic or Heroic, then rescan.'}</p>
           {games.length > 0 && <button onClick={() => { setQuery(''); setPlatform('All'); setFavoritesOnly(false); }} className="mt-4 text-sm font-semibold text-cyan-300">Clear filters</button>}
         </div>
+      )}
+      {sessions.length > 0 && (
+        <section aria-labelledby="session-history-heading" className="space-y-3">
+          <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+            <h2 id="session-history-heading" className="text-lg font-bold text-white">Recent sessions</h2>
+            <span className="text-xs text-neutral-500">Direct process sessions record playtime. Store handoffs are not counted as playtime.</span>
+          </div>
+          <div className="divide-y divide-neutral-800 rounded-xl border border-neutral-800 bg-neutral-900/60">
+            {sessions.slice(0, 8).map(session => {
+              const game = games.find(item => item.id === session.game_id);
+              const seconds = session.playtime_seconds;
+              const duration = seconds >= 3600
+                ? `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
+                : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+              return (
+                <div key={session.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                  <div><p className="font-semibold text-neutral-100">{game?.title ?? 'Game'}</p><p className="text-xs text-neutral-500">{new Date(Number(session.started_at) * 1000).toLocaleString()}</p></div>
+                  <div className="text-right"><p className="capitalize text-neutral-200">{session.status.replace('_', ' ')}</p><p className="text-xs text-neutral-500">{duration}{session.process_pid ? ` · PID ${session.process_pid}` : ''}</p></div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
     </div>
   );

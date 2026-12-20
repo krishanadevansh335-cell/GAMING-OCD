@@ -9,3 +9,5 @@ authors.workspace = true
 gcc-core = { path = "../gcc-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+uuid = { workspace = true }

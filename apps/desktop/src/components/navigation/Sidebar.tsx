@@ -1,72 +1,53 @@
-import React from 'react';
-import { 
-  Gamepad2, 
-  Library, 
-  Flame, 
-  Cpu, 
-  Settings, 
-  Repeat, 
-  Volume2, 
-  Radio
-} from 'lucide-react';
-import { useGameStore } from '../../stores/useGameStore';
+import { AudioLines, Cpu, Gamepad2, House, Library, Radio, Settings2, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 
-export const Sidebar: React.FC = () => {
-  const { activeTab, setActiveTab } = useGameStore();
+export interface NavigationItem { id: string; label: string; icon: LucideIcon }
+export const navItems: NavigationItem[] = [
+  { id: 'home', label: 'Home', icon: House },
+  { id: 'library', label: 'Game Launcher', icon: Library },
+  { id: 'compatibility', label: 'Compatibility', icon: ShieldCheck },
+  { id: 'performance', label: 'Performance', icon: Cpu },
+  { id: 'streaming', label: 'Streaming', icon: Radio },
+  { id: 'audio', label: 'Audio Studio', icon: AudioLines },
+  { id: 'settings', label: 'Settings', icon: Settings2 },
+];
 
-  const navItems = [
-    { id: 'home', label: 'Home', icon: Flame },
-    { id: 'library', label: 'Game Launcher', icon: Library },
-    { id: 'compatibility', label: 'Compatibility', icon: Gamepad2 },
-    { id: 'performance', label: 'Performance', icon: Cpu },
-    { id: 'streaming', label: 'Streaming', icon: Radio },
-    { id: 'audio', label: 'Audio', icon: Volume2 },
-    { id: 'routing', label: 'OS Switcher', icon: Repeat },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ];
+interface SidebarProps {
+  active: string;
+  pinned: boolean;
+  mobileOpen: boolean;
+  onNavigate: (id: string) => void;
+  onPin: () => void;
+  onClose: () => void;
+}
 
+export function Sidebar({ active, pinned, mobileOpen, onNavigate, onPin, onClose }: SidebarProps) {
   return (
-    <aside className="w-64 bg-black/60 border-r border-neutral-800/80 p-4 flex flex-col justify-between backdrop-blur-md">
-      <div>
-        <div className="flex items-center gap-3 px-3 py-4 mb-6 border-b border-neutral-800">
-          <div className="w-8 h-8 rounded-lg bg-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-lg border border-cyan-500/40">
-            G
+    <>
+      {mobileOpen && <button aria-label="Close navigation" className="gcc-mobile-scrim" onClick={onClose} />}
+      <div className={`gcc-sidebar-space ${pinned ? 'is-pinned' : ''}`}>
+        <aside className={`gcc-sidebar ${pinned ? 'is-pinned' : ''} ${mobileOpen ? 'is-mobile-open' : ''}`} aria-label="Primary navigation">
+          <div className="gcc-sidebar-brand">
+            <button className="gcc-brand-link" onClick={() => onNavigate('home')} aria-label="GAMING-OCD home">
+              <span className="gcc-brand-icon"><Gamepad2 size={27} strokeWidth={1.8} /></span>
+              <span className="gcc-sidebar-label gcc-brand-text"><strong>GCC</strong><small>Gaming Control Center</small></span>
+            </button>
+            <button className="gcc-pin gcc-sidebar-label" onClick={onPin} title={pinned ? 'Collapse sidebar' : 'Pin sidebar open'} aria-label={pinned ? 'Collapse sidebar' : 'Pin sidebar open'}>
+              {pinned ? '‹' : '›'}
+            </button>
+            <button className="gcc-mobile-close" onClick={onClose} aria-label="Close navigation"><X size={18} /></button>
           </div>
-          <div>
-            <h1 className="font-extrabold text-sm tracking-wider uppercase text-neutral-100">GAMING-OCD</h1>
-            <p className="text-xs text-neutral-400">Control Center</p>
-          </div>
-        </div>
-
-        <nav className="space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 shadow-[0_0_15px_rgba(6,182,212,0.15)]'
-                    : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900/60'
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${isActive ? 'text-cyan-400' : 'text-neutral-400'}`} />
-                <span>{item.label}</span>
+          <nav className="gcc-nav">
+            {navItems.map(({ id, label, icon: Icon }) => (
+              <button key={id} onClick={() => onNavigate(id)} title={label} aria-label={label}
+                aria-current={active === id ? 'page' : undefined} className={`gcc-nav-item ${active === id ? 'is-active' : ''}`}>
+                <Icon size={19} strokeWidth={1.9} className="gcc-nav-icon" />
+                <span className="gcc-sidebar-label">{label}</span>
               </button>
-            );
-          })}
-        </nav>
+            ))}
+          </nav>
+          <div className="gcc-sidebar-version"><span className="gcc-status-dot" /><span className="gcc-sidebar-label">GAMING-OCD · v0.1</span></div>
+        </aside>
       </div>
-
-      <div className="p-3 bg-neutral-900/50 rounded-xl border border-neutral-800 text-xs">
-        <div className="flex justify-between items-center text-neutral-400 mb-1">
-          <span>Active Profile</span>
-          <span className="text-emerald-400 font-semibold">Game Mode ON</span>
-        </div>
-        <div className="text-[11px] text-neutral-500">Windows &harr; Bazzite Ready</div>
-      </div>
-    </aside>
+    </>
   );
-};
+}

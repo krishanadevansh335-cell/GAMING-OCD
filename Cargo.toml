@@ -11,6 +11,8 @@ members = [
   "crates/gcc-routing",
   "crates/gcc-telemetry",
   "crates/gcc-game-mode",
+  "crates/gcc-communication",
+  "services/communication-server",
   "crates/gcc-gamemode-cli",
   "platform/windows",
   "platform/linux",
@@ -30,3 +32,4 @@ thiserror = "2.0"
 tokio = { version = "1.40", features = ["full"] }
 tracing = "0.1"
 anyhow = "1.0"
+uuid = { version = "1", features = ["serde", "v4", "v5"] }

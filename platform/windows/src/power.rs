@@ -106,8 +106,9 @@ pub fn get_active_power_scheme() -> Result<String> {
 pub fn set_active_power_scheme(guid_str: &str) -> Result<()> {
     #[cfg(target_os = "windows")]
     unsafe {
-        let guid = parse_guid_string(guid_str)
-            .ok_or_else(|| GccError::Platform(format!("Invalid power scheme GUID: {}", guid_str)))?;
+        let guid = parse_guid_string(guid_str).ok_or_else(|| {
+            GccError::Platform(format!("Invalid power scheme GUID: {}", guid_str))
+        })?;
         let status = PowerSetActiveScheme(std::ptr::null_mut(), &guid);
         if status == 0 {
             return Ok(());
@@ -135,7 +136,11 @@ pub fn set_process_priority(pid: u32, level: ProcessPriorityLevel) -> Result<u32
         const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x00008000;
         const HIGH_PRIORITY_CLASS: u32 = 0x00000080;
 
-        let handle = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let handle = OpenProcess(
+            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            pid,
+        );
         if handle.is_null() {
             return Err(GccError::Platform(format!(
                 "Failed to open PID {} for priority change",
@@ -243,7 +248,10 @@ pub fn get_process_creation_time(pid: u32) -> Option<u64> {
 #[cfg(target_os = "windows")]
 #[link(name = "powrprof")]
 extern "system" {
-    fn PowerGetActiveScheme(user_root_power_key: *mut c_void, active_policy_guid: *mut *mut [u8; 16]) -> u32;
+    fn PowerGetActiveScheme(
+        user_root_power_key: *mut c_void,
+        active_policy_guid: *mut *mut [u8; 16],
+    ) -> u32;
     fn PowerSetActiveScheme(user_root_power_key: *mut c_void, scheme_guid: *const [u8; 16]) -> u32;
 }
 

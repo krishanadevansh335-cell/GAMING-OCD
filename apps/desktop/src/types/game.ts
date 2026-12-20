@@ -4,13 +4,23 @@ export interface Game {
   id: string;
   title: string;
   platform: Platform;
+  launcher?: string | null;
   target: 'NativeWindows' | 'NativeLinux' | string;
   is_favorite: boolean;
+  is_installed: boolean;
+  provider_game_id: { provider: 'steam' | 'epic' | 'heroic' | 'manual'; external_id: string };
+  launch_action: { kind: 'executable'; path: string } | { kind: 'store_uri'; uri: string } | { kind: 'unsupported'; reason: string };
+  install_directory?: string | null;
+  launch_arguments: string[];
+  legacy_ids: string[];
   banner_image?: string;
-  compatibility?: {
-    status: 'Verified' | 'Playable' | 'Borked';
-    anticheat_supported: boolean;
-  };
+}
+
+export interface LibraryScanResult {
+  games: Game[];
+  provider_capabilities: { provider: string; capabilities: { discover_installed: boolean; launch: boolean; import_manual_game: boolean; metadata: boolean; install: boolean; update: boolean } }[];
+  scanned_providers: string[];
+  provider_errors: { provider: string; message: string }[];
 }
 
 export interface SystemStats {
@@ -20,11 +30,22 @@ export interface SystemStats {
   active_game_mode: boolean;
 }
 
-export interface LaunchResult {
-  pid: number;
-  game_title: string;
-  suspended_count: number;
-  status: string;
+export type LaunchOutcome =
+  | { status: 'requested'; game_id: string; launch_token?: string }
+  | { status: 'client_handoff'; game_id: string; game_title: string; provider: string }
+  | { status: 'running'; game_id: string; game_title: string; process: { pid: number; launch_token: string }; session_id: string; tracking_error?: string | null }
+  | { status: 'exited'; game_id: string; game_title: string; process: { pid: number; launch_token: string }; exit_code: number | null; playtime_seconds: number; tracking_error?: string | null }
+  | { status: 'failed'; game_id: string; game_title: string | null; reason: string };
+
+export interface GameSession {
+  id: string;
+  game_id: string;
+  status: 'requested' | 'client_handoff' | 'running' | 'exited' | 'failed';
+  started_at: string;
+  ended_at: string | null;
+  playtime_seconds: number;
+  process_pid: number | null;
+  details: unknown;
 }
 
 export interface GameModeConfig {
