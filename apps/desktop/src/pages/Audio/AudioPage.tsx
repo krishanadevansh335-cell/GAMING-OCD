@@ -1,0 +1,166 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Mic, RefreshCw, Volume2 } from 'lucide-react';
+import { RoomPanel } from './RoomPanel';
+import { readAudioPreferences, saveAudioPreferences } from '../../services/audioPreferences';
+
+type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+
+export const AudioPage: React.FC = () => {
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [input, setInput] = useState(() => readAudioPreferences().input);
+  const [output, setOutput] = useState(() => readAudioPreferences().output);
+  const [level, setLevel] = useState(0);
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState('');
+  const cleanup = useRef<() => void>(() => {});
+
+  async function refresh() {
+    if (!navigator.mediaDevices) { setMessage('Audio device access is unavailable in this environment.'); return; }
+    try { setDevices(await navigator.mediaDevices.enumerateDevices()); }
+    catch (error) { setMessage(String(error)); }
+  }
+
+  useEffect(() => {
+    void refresh();
+    const media = navigator.mediaDevices;
+    media?.addEventListener('devicechange', refresh);
+    return () => { media?.removeEventListener('devicechange', refresh); cleanup.current(); };
+  }, []);
+
+  async function enableDevices() {
+    setMessage('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(track => track.stop());
+      await refresh();
+      setMessage('Microphone permission granted. Device names are available where supported.');
+    } catch (error) { setMessage(`Microphone permission failed: ${String(error)}`); }
+  }
+
+  async function startMic() {
+    setMessage('');
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: input ? { deviceId: { exact: input } } : true });
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      let frame = 0;
+      let lastUpdate = 0;
+      const measure = (time = 0) => {
+        if (time - lastUpdate < 100) { frame = requestAnimationFrame(measure); return; }
+        lastUpdate = time;
+        analyser.getByteTimeDomainData(samples);
+        const rms = Math.sqrt(samples.reduce((sum, sample) => sum + ((sample - 128) / 128) ** 2, 0) / samples.length);
+        setLevel(Math.min(100, rms * 300));
+        frame = requestAnimationFrame(measure);
+      };
+      const activeStream = stream;
+      const activeContext = context;
+      cleanup.current = () => {
+        cancelAnimationFrame(frame);
+        activeStream.getTracks().forEach(track => track.stop());
+        void activeContext.close();
+      };
+      setTesting(true);
+      frame = requestAnimationFrame(measure);
+      await refresh();
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      if (context) void context.close();
+      setMessage(`Microphone test failed: ${String(error)}`);
+    }
+  }
+
+  function stopMic() {
+    cleanup.current();
+    cleanup.current = () => {};
+    setTesting(false);
+    setLevel(0);
+  }
+
+  async function testSpeaker() {
+    setMessage('');
+    let context: AudioContext | undefined;
+    let player: SinkAudio | undefined;
+    try {
+      context = new AudioContext();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const destination = context.createMediaStreamDestination();
+      oscillator.frequency.value = 440;
+      gain.gain.value = 0.06;
+      oscillator.connect(gain).connect(destination);
+      player = new Audio() as SinkAudio;
+      player.srcObject = destination.stream;
+      if (output && output !== 'default') {
+        if (!player.setSinkId) throw new Error('Output selection is unsupported in this desktop browser.');
+        await player.setSinkId(output);
+      }
+      await context.resume();
+      await player.play();
+      oscillator.start();
+      const activeContext = context;
+      const activePlayer = player;
+      setTimeout(() => {
+        oscillator.stop();
+        activePlayer.pause();
+        destination.stream.getTracks().forEach(track => track.stop());
+        void activeContext.close();
+      }, 700);
+    } catch (error) {
+      player?.pause();
+      if (context) void context.close();
+      setMessage(`Speaker test failed: ${String(error)}`);
+    }
+  }
+
+  const deviceOptions = (kind: MediaDeviceKind) => devices.filter(device => device.kind === kind && device.deviceId !== 'default');
+  return (
+    <div className="gcc-content-page gcc-audio-page">
+      <header className="gcc-page-header">
+        <h2 className="text-2xl font-bold text-white">Audio devices</h2>
+        <p className="mt-1 text-sm text-neutral-400">Check microphone levels and test your audio output.</p>
+      </header>
+      {message && <p role="status" className="rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">{message}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={() => void enableDevices()} className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-neutral-950">Enable device names</button>
+        <button onClick={() => void refresh()} className="flex items-center gap-2 rounded-lg border border-neutral-700 px-4 py-2 text-sm"><RefreshCw className="h-4 w-4" /> Refresh</button>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+          <h3 className="flex items-center gap-2 font-bold text-white"><Mic className="h-5 w-5 text-cyan-400" /> Microphone</h3>
+          <select aria-label="Voice microphone" value={input} disabled={testing} onChange={event => {
+            setInput(event.target.value); saveAudioPreferences({ input: event.target.value, output });
+          }}
+            className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
+            <option value="">System default</option>
+            {deviceOptions('audioinput').map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${i + 1}`}</option>)}
+          </select>
+          <div className="h-3 overflow-hidden rounded-full bg-neutral-800" role="meter" aria-label="Microphone level" aria-valuenow={Math.round(level)} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full rounded-full bg-emerald-400" style={{ width: `${level}%` }} />
+          </div>
+          <button onClick={() => testing ? stopMic() : void startMic()} className="rounded-lg border border-cyan-700 px-4 py-2 text-sm text-cyan-300">
+            {testing ? 'Stop microphone test' : 'Test microphone'}
+          </button>
+        </section>
+        <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+          <h3 className="flex items-center gap-2 font-bold text-white"><Volume2 className="h-5 w-5 text-cyan-400" /> Speakers</h3>
+          <select aria-label="Voice output" value={output} onChange={event => {
+            setOutput(event.target.value); saveAudioPreferences({ input, output: event.target.value });
+          }}
+            className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
+            <option value="">System default</option>
+            {deviceOptions('audiooutput').map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Speaker ${i + 1}`}</option>)}
+          </select>
+          <button onClick={() => void testSpeaker()} className="rounded-lg border border-cyan-700 px-4 py-2 text-sm text-cyan-300">Play test tone</button>
+          <p className="text-xs text-neutral-400">Selections apply to tests and new voice rooms. Output selection depends on desktop browser support.</p>
+        </section>
+      </div>
+      <RoomPanel />
+    </div>
+  );
+};

@@ -1,8 +1,8 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Gaming Control Center",
-  "version": "0.0.1",
-  "identifier": "com.gcc.desktop",
+  "$schema": "https://raw.githubusercontent.com/nicepkg/tauri-schema/main/tauri.conf.json",
+  "productName": "GAMING-OCD",
+  "version": "0.1.0",
+  "identifier": "com.gamingocd.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:5173",
@@ -12,23 +12,32 @@
   "app": {
     "windows": [
       {
-        "title": "GCC | Gaming Control Center",
+        "title": "GAMING-OCD | Control Center",
         "width": 1280,
         "height": 800,
-        "minWidth": 480,
-        "minHeight": 480,
+        "minWidth": 960,
+        "minHeight": 600,
         "resizable": true,
         "fullscreen": false,
         "decorations": true,
         "center": true
       }
     ],
-    "security": { "capabilities": ["default"] }
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://cdn.cloudflare.steamstatic.com data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:47831 ws://127.0.0.1:47831 ws://localhost:5173; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
   },
   "bundle": {
     "active": true,
     "targets": "all",
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   },
   "plugins": {
     "updater": {

@@ -1,23 +1,58 @@
 mod commands;
-mod configuration;
-mod database;
-mod errors;
-mod services;
-mod updater;
-use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            let database_path = app.path().app_data_dir()?.join("gcc.sqlite3");
-            let pool = tauri::async_runtime::block_on(gcc_database::open_database(&database_path))
-                .map_err(|error| std::io::Error::other(error.to_string()))?;
-            app.manage(pool);
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![commands::app_version])
+        .invoke_handler(tauri::generate_handler![
+            commands::system::get_system_summary,
+            commands::games::list_games,
+            commands::games::initialize_library,
+            commands::games::refresh_library,
+            commands::games::get_game_sessions,
+            commands::games::get_heroic_status,
+            commands::games::open_heroic_launcher,
+            commands::games::open_epic_launcher,
+            commands::games::launch_game_by_id,
+            commands::games::set_game_favorite,
+            commands::games::migrate_legacy_favorites,
+            commands::games::import_manual_game,
+            commands::games::choose_game_executable,
+            commands::games::get_gamemode_config,
+            commands::games::update_gamemode_config,
+            commands::performance::get_performance_metrics,
+            commands::performance::get_power_profiles,
+            commands::performance::set_power_profile,
+            commands::performance::reduce_app_memory,
+            commands::performance::get_mem_reduct_status,
+            commands::performance::run_mem_reduct,
+            commands::streaming::get_obs_status,
+            commands::streaming::open_obs,
+            commands::rooms::host_room,
+            commands::rooms::suggested_room_address,
+            commands::rooms::room_exchange,
+            commands::rooms::make_room_invite,
+            commands::rooms::decode_room_invite,
+            commands::rooms::read_room_qr,
+            commands::rooms::open_steam_chat,
+            commands::rooms::open_steam_friends,
+            commands::recording::start_recording_file,
+            commands::recording::append_recording_file,
+            commands::recording::finish_recording_file,
+            commands::audio::get_mumble_status,
+            commands::audio::launch_mumble,
+            commands::audio::list_audio_devices,
+            commands::communication::communication_register,
+            commands::communication::communication_login,
+            commands::communication::communication_logout,
+            commands::communication::communication_restore_session,
+            commands::communication::communication_storage_warning,
+            commands::communication::communication_update_profile,
+            commands::communication::communication_connection_status,
+            commands::routing::get_current_os,
+            commands::routing::request_os_reboot,
+        ])
         .run(tauri::generate_context!())
-        .expect("failed to run Gaming Control Center");
+        .expect("error while running GAMING-OCD desktop application");
 }

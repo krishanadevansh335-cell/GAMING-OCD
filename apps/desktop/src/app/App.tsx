@@ -1,52 +1,96 @@
-import { AnimatePresence } from 'motion/react';
-import { MotionProvider } from './providers/MotionProvider';
-import { AppShell } from '../components/layout/AppShell';
-import { PageTransition } from '../components/effects/PageTransition';
-import { useNavigationStore } from '../store/useNavigationStore';
-import { HomePage } from '../pages/Home';
-import { MyGamesPage } from '../pages/MyGames';
-import { DiscoverPage } from '../pages/Discover';
-import { SocialPage } from '../pages/Social';
-import { AudioStudioPage } from '../pages/AudioStudio';
-import { CapturePage } from '../pages/Capture';
-import { PerformancePage } from '../pages/Performance';
-import { DownloadsPage } from '../pages/Downloads';
-import { SettingsPage } from '../pages/Settings';
-import type { PageId } from './router';
+import React, { useEffect, useState } from 'react';
+import { Shell } from '../components/layout/Shell';
+import { useGameStore } from '../stores/useGameStore';
+import { HomePage } from '../pages/Home/HomePage';
+import { LibraryPage } from '../pages/Library/LibraryPage';
+import { CompatibilityPage } from '../pages/Compatibility/CompatibilityPage';
+import { PerformancePage } from '../pages/Performance/PerformancePage';
+import { AudioPage } from '../pages/Audio/AudioPage';
+import { StreamingPage } from '../pages/Streaming/StreamingPage';
+import { SettingsPage } from '../pages/Settings/SettingsPage';
+import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { LaunchOutcome } from '../types/game';
+import { AccountGate } from '../components/communication/AccountGate';
+import { communicationService } from '../services/communicationService';
+import { useCommunicationStore } from '../stores/useCommunicationStore';
+import { UpdatePrompt } from '../components/common/UpdatePrompt';
+import { useUpdaterStore } from '../store/useUpdaterStore';
+import { usePreferencesStore } from '../store/usePreferencesStore';
 
-function renderPage(page: PageId, navigate: (page: PageId) => void) {
-  switch (page) {
-    case 'home':
-      return <HomePage onNavigate={navigate} />;
-    case 'games':
-      return <MyGamesPage />;
-    case 'discover':
-      return <DiscoverPage />;
-    case 'social':
-      return <SocialPage />;
-    case 'audio':
-      return <AudioStudioPage />;
-    case 'capture':
-      return <CapturePage />;
-    case 'performance':
-      return <PerformancePage />;
-    case 'downloads':
-      return <DownloadsPage />;
-    case 'settings':
-      return <SettingsPage />;
-  }
-}
+export const App: React.FC = () => {
+  const [accountGateOpen, setAccountGateOpen] = useState(false);
+  const { activeTab, loadGames } = useGameStore();
+  const account = useCommunicationStore(s => s.profile);
+  const restoreAccount = useCommunicationStore(s => s.restore);
+  const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
+  const autoCheckUpdates = usePreferencesStore(s => s.autoCheckUpdates);
+  const checkForUpdate = useUpdaterStore(s => s.checkForUpdate);
 
-export default function App() {
-  const { page, navigate } = useNavigationStore();
+  useEffect(() => {
+    loadGames();
+  }, [loadGames]);
 
-  return (
-    <MotionProvider>
-      <AppShell page={page} onNavigate={navigate}>
-        <AnimatePresence mode="wait" initial={false}>
-          <PageTransition pageKey={page}>{renderPage(page, navigate)}</PageTransition>
-        </AnimatePresence>
-      </AppShell>
-    </MotionProvider>
-  );
-}
+  useEffect(() => {
+    if (autoCheckUpdates) void checkForUpdate();
+  }, [autoCheckUpdates, checkForUpdate]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void restoreAccount();
+    let stop: (() => void) | undefined;
+    let disposed = false;
+    void communicationService.onStatus(setCommunicationStatus).then(unlisten => {
+      if (disposed) unlisten(); else stop = unlisten;
+    });
+    return () => { disposed = true; stop?.(); };
+  }, [restoreAccount, setCommunicationStatus]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void listen<LaunchOutcome>('game-launch-lifecycle', event => {
+      const store = useGameStore.getState();
+      store.updateLaunchLifecycle(event.payload);
+      if (event.payload.status === 'exited') void store.loadSessions();
+    }).then(dispose => {
+      if (disposed) dispose();
+      else unlisten = dispose;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const renderActiveTab = () => {
+    switch (activeTab) {
+      case 'home':
+        return <HomePage />;
+      case 'library':
+        return <LibraryPage />;
+      case 'compatibility':
+        return <CompatibilityPage />;
+      case 'performance':
+        return <PerformancePage />;
+      case 'audio':
+        return <AudioPage />;
+      case 'streaming':
+        return <StreamingPage />;
+      case 'settings':
+        return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+      default:
+        return <LibraryPage />;
+    }
+  };
+
+  return <>
+    <Shell onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+      {renderActiveTab()}
+    </Shell>
+    {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
+    <UpdatePrompt />
+  </>;
+};
+export default App;

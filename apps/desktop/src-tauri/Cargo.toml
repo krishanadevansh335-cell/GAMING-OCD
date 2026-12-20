@@ -1,5 +1,5 @@
 [package]
-name = "gcc-desktop"
+name = "gaming-ocd-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,10 +10,39 @@ name = "gaming_ocd_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
-tauri = { version = "2.0", features = [] }
-tauri-plugin-updater = "2.0"
-tauri-plugin-process = "2.4.0"
+gcc-core = { path = "../../../crates/gcc-core" }
 gcc-database = { path = "../../../crates/gcc-database" }
+gcc-launcher = { path = "../../../crates/gcc-launcher" }
+gcc-library = { path = "../../../crates/gcc-library" }
+gcc-routing = { path = "../../../crates/gcc-routing" }
+gcc-game-mode = { path = "../../../crates/gcc-game-mode" }
+gcc-telemetry = { path = "../../../crates/gcc-telemetry" }
+gcc-communication = { path = "../../../crates/gcc-communication" }
+platform-windows = { path = "../../../platform/windows" }
+tauri = { version = "2.0", features = [] }
+tauri-plugin-opener = "2.0"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = "0.8"
+tokio = { workspace = true }
+reqwest = { version = "0.13", features = ["json"] }
+uuid = { version = "1", features = ["v4"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+quircs = "0.10"
+base64 = "0.22"
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["linux-native-sync-persistent", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }

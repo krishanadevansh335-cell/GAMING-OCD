@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "apps/desktop/src-tauri",
   "crates/gcc-core",
+  "crates/gcc-config",
   "crates/gcc-database",
   "crates/gcc-library",
   "crates/gcc-launcher",
@@ -10,12 +11,15 @@ members = [
   "crates/gcc-routing",
   "crates/gcc-telemetry",
   "crates/gcc-game-mode",
+  "crates/gcc-communication",
+  "services/communication-server",
+  "crates/gcc-gamemode-cli",
   "platform/windows",
   "platform/linux",
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 authors = ["GAMING-OCD Contributors"]
 license = "MIT"
@@ -28,4 +32,4 @@ thiserror = "2.0"
 tokio = { version = "1.40", features = ["full"] }
 tracing = "0.1"
 anyhow = "1.0"
-sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
+uuid = { version = "1", features = ["serde", "v4", "v5"] }

@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDownToLine, RefreshCw, X } from 'lucide-react';
 import { Button } from './Button';
 import { useUpdaterStore } from '../../store/useUpdaterStore';
@@ -27,27 +26,21 @@ export function UpdatePrompt() {
     ? Math.min(100, Math.round((downloadedBytes / contentLength) * 100))
     : null;
 
+  if (!visible) return null;
+
   return (
-    <AnimatePresence>
-      {visible && (
-        <motion.div
+        <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-[#050706]/80 p-4 backdrop-blur-sm"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
           role="presentation"
           onKeyDown={(event) => {
             if (event.key === 'Escape' && !isBusy) remindMeLater();
           }}
         >
-          <motion.section
+          <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="gcc-update-title"
             className="relative w-full max-w-lg rounded-2xl border border-[#20A66A]/35 bg-[#101613] p-5 shadow-2xl sm:p-7"
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
           >
             {!isBusy && (
               <button
@@ -133,9 +126,7 @@ export function UpdatePrompt() {
             <p className="mt-4 text-center text-[10px] text-[#6F7A72]">
               GCC only installs an update after you approve it. The update will not relaunch a game.
             </p>
-          </motion.section>
-        </motion.div>
-      )}
-    </AnimatePresence>
+          </section>
+        </div>
   );
 }

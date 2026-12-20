@@ -1,4 +1,9 @@
-#[tauri::command]
-pub fn app_version() -> &'static str {
-    "0.0.01"
-}
+pub mod audio;
+pub mod communication;
+pub mod games;
+pub mod performance;
+pub mod recording;
+pub mod rooms;
+pub mod routing;
+pub mod streaming;
+pub mod system;

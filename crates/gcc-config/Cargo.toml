@@ -1,0 +1,12 @@
+[package]
+name = "gcc-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+gcc-core = { path = "../gcc-core" }
+platform-windows = { path = "../../platform/windows" }
+serde = { workspace = true }
+serde_json = { workspace = true }
