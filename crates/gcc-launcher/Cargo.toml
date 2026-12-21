@@ -8,4 +8,5 @@ authors.workspace = true
 [dependencies]
 gcc-core = { path = "../gcc-core" }
 gcc-game-mode = { path = "../gcc-game-mode" }
+platform-windows = { path = "../../platform/windows" }
 uuid = { workspace = true }
