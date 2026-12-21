@@ -7,6 +7,7 @@ import { CompatibilityPage } from '../pages/Compatibility/CompatibilityPage';
 import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
+import { SocialPage } from '../pages/Social/SocialPage';
 
 export const App: React.FC = () => {
   const { activeTab, loadGames } = useGameStore();
@@ -27,6 +28,8 @@ export const App: React.FC = () => {
         return <PerformancePage />;
       case 'audio':
         return <AudioPage />;
+      case 'social':
+        return <SocialPage />;
       case 'settings':
       case 'routing':
         return <SettingsPage />;
