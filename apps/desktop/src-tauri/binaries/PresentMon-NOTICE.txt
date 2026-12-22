@@ -1,0 +1,7 @@
+PresentMon 2.6.1
+Copyright (C) 2017-2024 Intel Corporation
+Distributed under the MIT license. See PresentMon-LICENSE.txt.
+See PresentMon-THIRD_PARTY.txt for upstream third-party notices.
+Source: https://github.com/GameTechDev/PresentMon/tree/v2.6.1
+Release: https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1
+Executable SHA-256: 809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a
