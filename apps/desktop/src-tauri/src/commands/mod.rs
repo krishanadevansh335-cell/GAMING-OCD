@@ -1,4 +1,7 @@
 pub mod audio;
+#[cfg(windows)]
+pub mod screen_capture;
+pub mod loopback_poc;
 pub mod communication;
 pub mod games;
 pub mod performance;

@@ -1,4 +1,14 @@
 pub mod audio;
+#[cfg(windows)]
+pub mod screen_capture;
+// The COM implementation macro resolves these bindings from the crate root.
+#[cfg(windows)]
+extern crate self as windows_core;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use windows::core::*;
+#[cfg(windows)]
+pub mod loopback_poc;
 pub mod config;
 pub mod mumble;
 pub mod nvapi;
