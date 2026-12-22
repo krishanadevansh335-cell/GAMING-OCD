@@ -10,6 +10,7 @@
     "tauri": "pnpm --filter desktop tauri",
     "tauri:dev": "pnpm --filter desktop tauri dev",
     "tauri:build": "pnpm --filter desktop tauri build",
+    "voice:token": "pnpm --filter gcc-voice-token-service dev",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test"
   },
