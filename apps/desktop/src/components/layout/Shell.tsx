@@ -18,7 +18,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   const nav = [
     { id: 'home', label: 'Overview', icon: Home }, { id: 'library', label: 'Game library', icon: Library },
     { id: 'compatibility', label: 'Compatibility', icon: ShieldCheck }, { id: 'performance', label: 'Performance', icon: Activity },
-    { id: 'social', label: 'Social & voice', icon: MessageCircle }, { id: 'audio', label: 'Audio & voice', icon: AudioLines }, { id: 'routing', label: 'OS switcher', icon: Monitor },
+    { id: 'social', label: 'Audio & Sound', icon: MessageCircle }, { id: 'audio', label: 'Audio & voice', icon: AudioLines }, { id: 'routing', label: 'OS switcher', icon: Monitor },
   ];
 
   return <div className="discord-shell">

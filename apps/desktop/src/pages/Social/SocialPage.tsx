@@ -97,7 +97,7 @@ export const SocialPage: React.FC = () => {
 
   return <div className="social-view">
     <aside className="social-rooms">
-      <div className="social-server-head"><div className="social-server-badge"><Gamepad2 size={19}/></div><div><b>GCC PLAYROOM</b><span>Friends & squad</span></div><ChevronDown size={16}/></div>
+      <div className="social-server-head"><div className="social-server-badge"><Gamepad2 size={19}/></div><div><b>GCC AUDIO &amp; SOUND</b><span>Friends & squad</span></div><ChevronDown size={16}/></div>
       <div className="social-room-scroll">
         <button className="social-category"><span>YOUR MESSAGES</span><CirclePlus size={15}/></button>
         <button className="social-dm"><span className="social-avatar tone-blue">A<i/></span><span>arcade_ash</span><span className="dm-dot"/></button>
