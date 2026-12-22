@@ -14,6 +14,10 @@ pub trait GameProvider: Send + Sync {
     fn capabilities(&self) -> ProviderCapabilities;
     fn discover_installed(&self) -> Result<Vec<GameEntry>>;
 
+    fn discover_owned(&self) -> Result<Vec<GameEntry>> {
+        Ok(vec![])
+    }
+
     fn validate_installation(&self, game: &GameEntry) -> Result<bool> {
         Ok(game
             .install_directory
@@ -36,6 +40,7 @@ impl GameProvider for SteamScanner {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             discover_installed: true,
+            discover_owned: true,
             launch: true,
             ..ProviderCapabilities::default()
         }
@@ -444,7 +449,13 @@ impl GameProvider for ManualProvider {
 pub fn scan_installed_games() -> LibraryScanResult {
     let providers: [&dyn GameProvider; 4] =
         [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
-    scan_providers(&providers)
+    scan_providers(&providers, false)
+}
+
+pub fn scan_all_games() -> LibraryScanResult {
+    let providers: [&dyn GameProvider; 4] =
+        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    scan_providers(&providers, true)
 }
 
 pub fn provider_capabilities() -> Vec<ProviderReport> {
@@ -459,7 +470,7 @@ pub fn provider_capabilities() -> Vec<ProviderReport> {
         .collect()
 }
 
-fn scan_providers(providers: &[&dyn GameProvider]) -> LibraryScanResult {
+fn scan_providers(providers: &[&dyn GameProvider], include_owned: bool) -> LibraryScanResult {
     let mut games = Vec::new();
     let mut errors = Vec::new();
     let mut scanned_providers = Vec::new();
@@ -530,6 +541,21 @@ fn scan_providers(providers: &[&dyn GameProvider]) -> LibraryScanResult {
                 provider: provider.id(),
                 message: error.to_string(),
             }),
+        }
+
+        if include_owned {
+            if let Ok(owned) = provider.discover_owned() {
+                for mut game in owned {
+                    let identity = (
+                        game.provider_game_id.provider,
+                        game.provider_game_id.external_id.clone(),
+                    );
+                    if identities.insert(identity) {
+                        game.is_installed = false;
+                        games.push(game);
+                    }
+                }
+            }
         }
     }
     games.sort_by_cached_key(|game| game.title.to_lowercase());
@@ -664,7 +690,7 @@ mod provider_tests {
     #[test]
     fn one_provider_failure_keeps_other_games_and_reports_the_error() {
         let providers: [&dyn GameProvider; 2] = [&GoodProvider, &BrokenProvider];
-        let result = scan_providers(&providers);
+        let result = scan_providers(&providers, false);
         assert_eq!(result.games.len(), 1);
         assert_eq!(result.provider_errors.len(), 1);
         assert_eq!(result.provider_errors[0].provider, ProviderId::Epic);
@@ -675,7 +701,7 @@ mod provider_tests {
     #[test]
     fn duplicate_provider_identity_is_not_merged_by_title() {
         let providers: [&dyn GameProvider; 2] = [&GoodProvider, &DuplicateSteamProvider];
-        let result = scan_providers(&providers);
+        let result = scan_providers(&providers, false);
         assert_eq!(result.games.len(), 1);
         assert_eq!(result.games[0].title, "Example");
     }

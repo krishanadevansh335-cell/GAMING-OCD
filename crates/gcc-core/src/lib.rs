@@ -162,6 +162,8 @@ pub struct GameEntry {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCapabilities {
     pub discover_installed: bool,
+    #[serde(default)]
+    pub discover_owned: bool,
     pub launch: bool,
     pub import_manual_game: bool,
     pub metadata: bool,
