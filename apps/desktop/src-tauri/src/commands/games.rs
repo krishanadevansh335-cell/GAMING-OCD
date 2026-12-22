@@ -9,7 +9,7 @@ use gcc_launcher::{
     LaunchExecution, LauncherService,
 };
 use gcc_library::{
-    discover_game_executables, provider_capabilities, scan_all_games, ManualProvider,
+    discover_game_executables, provider_capabilities, scan_installed_games, ManualProvider,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -402,7 +402,7 @@ pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    let scan = scan_all_games();
+    let scan = scan_installed_games();
     database
         .sync_discovered_games(&scan.games, &scan.scanned_providers)
         .map_err(|error| format!("Could not save initial library scan: {error}"))?;
@@ -414,7 +414,7 @@ pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn refresh_library(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
-    let scan = scan_all_games();
+    let scan = scan_installed_games();
     let mut database = database_for_app(&app)?;
     database
         .sync_discovered_games(&scan.games, &scan.scanned_providers)
