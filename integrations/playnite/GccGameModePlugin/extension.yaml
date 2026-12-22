@@ -1,0 +1,6 @@
+Id: GamingOcdGameMode_Playnite_Plugin
+Name: GAMING-OCD Game Mode
+Author: GAMING-OCD Contributors
+Version: 0.1.0
+Module: GccGameModePlugin.dll
+Type: GenericPlugin

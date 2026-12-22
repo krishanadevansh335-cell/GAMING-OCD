@@ -25,19 +25,21 @@ use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
 
+mod social;
+
 #[derive(Clone)]
-struct AppState {
-    db: PgPool,
-    presence: broadcast::Sender<ServerEvent>,
+pub(crate) struct AppState {
+    pub(crate) db: PgPool,
+    pub(crate) presence: broadcast::Sender<ServerEvent>,
 }
 #[derive(Debug)]
-struct ApiError(StatusCode, &'static str);
+pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) &'static str);
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.0, Json(serde_json::json!({"error":self.1}))).into_response()
     }
 }
-type ApiResult<T> = Result<T, ApiError>;
+pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -73,6 +75,7 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/auth/logout", post(logout))
         .route("/v1/me", get(get_profile).patch(update_profile))
         .route("/v1/events", get(websocket))
+        .merge(social::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(SetResponseHeaderLayer::if_not_present(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
@@ -256,7 +259,7 @@ async fn login(
     }
     auth_response(&s.db, row.get("id")).await
 }
-async fn authenticated(db: &PgPool, headers: &HeaderMap) -> ApiResult<Uuid> {
+pub(crate) async fn authenticated(db: &PgPool, headers: &HeaderMap) -> ApiResult<Uuid> {
     let raw = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -383,16 +386,29 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
     loop {
         tokio::select! {
             message = socket.recv() => match message {
-                Some(Ok(Message::Text(raw))) if matches!(serde_json::from_str::<ClientEvent>(&raw), Ok(ClientEvent::Heartbeat)) => {
-                    if authenticated(&s.db, &headers).await.is_err() { break; }
-                    last_heartbeat = std::time::Instant::now();
-                    let _ = socket.send(Message::Text(serde_json::to_string(&ServerEvent::HeartbeatAck).unwrap().into())).await;
-                }
+                Some(Ok(Message::Text(raw))) => match serde_json::from_str::<ClientEvent>(&raw) {
+                    Ok(ClientEvent::Heartbeat) => {
+                        if authenticated(&s.db, &headers).await.is_err() { break; }
+                        last_heartbeat = std::time::Instant::now();
+                        let _ = socket.send(Message::Text(serde_json::to_string(&ServerEvent::HeartbeatAck).unwrap().into())).await;
+                    }
+                    Ok(ClientEvent::Typing { channel_id, is_typing }) => {
+                        if authenticated(&s.db, &headers).await.is_err() { break; }
+                        if let Ok(event) = social::typing_event(&s.db, user_id, &channel_id, is_typing).await {
+                            let _ = s.presence.send(event);
+                        }
+                    }
+                    _ => {}
+                },
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },
             event = presence_events.recv() => if let Ok(event) = event {
-                let _ = socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await;
+                let visible = match &event {
+                    ServerEvent::Social { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
+                    _ => true,
+                };
+                if visible { let _ = socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await; }
             },
             _ = heartbeat_deadline.tick() => if last_heartbeat.elapsed() > std::time::Duration::from_secs(60) { break; }
         }
@@ -468,6 +484,102 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn community_message_and_notification_apis_reject_anonymous_requests() {
+        use tower::ServiceExt;
+        let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
+            .unwrap();
+        let (presence, _) = broadcast::channel(8);
+        let app = build_router(AppState { db, presence });
+        let id = "00000000-0000-0000-0000-000000000001";
+        let community = format!("/v1/communities/{id}");
+        let channel = format!("/v1/channels/{id}");
+        let message = format!("/v1/messages/{id}");
+        let conversation = format!("/v1/conversations/{id}");
+        let notification = format!("/v1/notifications/{id}/read");
+        let report = format!("/v1/reports/{id}");
+        for protected in [
+            ("GET", "/v1/communities", "{}"),
+            ("POST", "/v1/communities", r#"{"name":"private"}"#),
+            ("GET", community.as_str(), "{}"),
+            ("GET", format!("{community}/members").as_str(), "{}"),
+            ("GET", format!("{community}/roles").as_str(), "{}"),
+            ("GET", format!("{community}/categories").as_str(), "{}"),
+            ("GET", format!("{community}/channels").as_str(), "{}"),
+            ("GET", format!("{community}/invites").as_str(), "{}"),
+            ("GET", format!("{channel}/messages").as_str(), "{}"),
+            (
+                "POST",
+                format!("{channel}/messages").as_str(),
+                r#"{"body":"x"}"#,
+            ),
+            (
+                "POST",
+                format!("{channel}/typing").as_str(),
+                r#"{"is_typing":true}"#,
+            ),
+            ("POST", format!("{channel}/read").as_str(), "{}"),
+            ("PATCH", message.as_str(), r#"{"body":"x"}"#),
+            (
+                "POST",
+                format!("{message}/reactions").as_str(),
+                r#"{"emoji":"👍"}"#,
+            ),
+            ("GET", "/v1/friends", "{}"),
+            ("POST", "/v1/friends", r#"{"username":"other"}"#),
+            ("POST", format!("/v1/friends/{id}/accept").as_str(), "{}"),
+            ("GET", "/v1/conversations", "{}"),
+            (
+                "POST",
+                "/v1/conversations",
+                r#"{"user_ids":["00000000-0000-0000-0000-000000000001"]}"#,
+            ),
+            ("GET", format!("{conversation}/messages").as_str(), "{}"),
+            (
+                "POST",
+                format!("{conversation}/messages").as_str(),
+                r#"{"body":"x"}"#,
+            ),
+            ("POST", format!("{conversation}/read").as_str(), "{}"),
+            ("POST", format!("/v1/blocks/{id}").as_str(), "{}"),
+            (
+                "POST",
+                "/v1/reports",
+                r#"{"reported_user_id":"00000000-0000-0000-0000-000000000001","reason":"test"}"#,
+            ),
+            ("GET", "/v1/reports", "{}"),
+            ("PATCH", report.as_str(), r#"{"status":"closed"}"#),
+            ("GET", "/v1/notifications", "{}"),
+            ("POST", notification.as_str(), "{}"),
+            ("GET", "/v1/notification-preferences", "{}"),
+            (
+                "POST",
+                "/v1/notification-preferences",
+                r#"{"kind":"test","enabled":true}"#,
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(protected.0)
+                        .uri(protected.1)
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(protected.2))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{} {} must require an account",
+                protected.0,
+                protected.1
+            );
+        }
     }
 
     #[tokio::test]
@@ -678,11 +790,205 @@ mod tests {
         assert!(matches!(event, ServerEvent::Error { code, .. } if code == "auth_required"));
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database via TEST_DATABASE_URL"]
+    async fn two_authenticated_clients_receive_persisted_community_messages() {
+        use futures_util::{SinkExt, StreamExt};
+        use tower::ServiceExt;
+        let database_url = env::var("TEST_DATABASE_URL").expect("set TEST_DATABASE_URL");
+        let db = PgPool::connect(&database_url).await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+        async fn make_user(db: &PgPool, username: &str) -> (Uuid, String) {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO users(id,username,email,password_hash) VALUES($1,$2,$3,'test-hash')",
+            )
+            .bind(id)
+            .bind(username)
+            .bind(format!("{username}@example.test"))
+            .execute(db)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO profiles(user_id,display_name) VALUES($1,$2)")
+                .bind(id)
+                .bind(username)
+                .execute(db)
+                .await
+                .unwrap();
+            (id, insert_session(db, id).await.unwrap().0)
+        }
+        let first_name = format!("msg_a_{}", &Uuid::new_v4().simple().to_string()[..10]);
+        let second_name = format!("msg_b_{}", &Uuid::new_v4().simple().to_string()[..10]);
+        let (first_id, first_token) = make_user(&db, &first_name).await;
+        let (second_id, second_token) = make_user(&db, &second_name).await;
+        let (presence, _) = broadcast::channel(64);
+        let app = build_router(AppState {
+            db: db.clone(),
+            presence,
+        });
+        async fn request(
+            app: axum::Router,
+            method: &str,
+            path: &str,
+            token: Option<&str>,
+            body: serde_json::Value,
+        ) -> (StatusCode, serde_json::Value) {
+            let mut builder = axum::http::Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json");
+            if let Some(token) = token {
+                builder = builder.header("authorization", format!("Bearer {token}"));
+            }
+            let response = app
+                .oneshot(
+                    builder
+                        .body(axum::body::Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 16_384)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+            )
+        }
+        let (status, community) = request(
+            app.clone(),
+            "POST",
+            "/v1/communities",
+            Some(&first_token),
+            serde_json::json!({"name":"Two client test"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let community_id = community["id"].as_str().unwrap();
+        let (status, channels) = request(
+            app.clone(),
+            "GET",
+            &format!("/v1/communities/{community_id}/channels"),
+            Some(&first_token),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let channel_id = channels[0]["id"].as_str().unwrap();
+        let (status, _) = request(
+            app.clone(),
+            "GET",
+            &format!("/v1/communities/{community_id}/channels"),
+            Some(&second_token),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (_, invite) = request(
+            app.clone(),
+            "POST",
+            &format!("/v1/communities/{community_id}/invites"),
+            Some(&first_token),
+            serde_json::json!({"expires_in_seconds":3600,"max_uses":2}),
+        )
+        .await;
+        let code = invite["code"].as_str().unwrap();
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            &format!("/v1/invites/{code}/accept"),
+            Some(&second_token),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_app = app.clone();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, server_app).await;
+        });
+        let mut sockets = Vec::new();
+        for token in [&first_token, &second_token] {
+            let (mut socket, _) =
+                tokio_tungstenite::connect_async(format!("ws://{address}/v1/events"))
+                    .await
+                    .unwrap();
+            socket
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    serde_json::json!({"type":"authenticate","token":token})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            let reply = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .into_text()
+                .unwrap();
+            assert!(matches!(
+                serde_json::from_str::<ServerEvent>(&reply).unwrap(),
+                ServerEvent::Authenticated { .. }
+            ));
+            sockets.push(socket);
+        }
+        let (status, sent) = request(
+            app.clone(),
+            "POST",
+            &format!("/v1/channels/{channel_id}/messages"),
+            Some(&first_token),
+            serde_json::json!({"body":"Persisted two-client message"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        for socket in &mut sockets {
+            let mut found = false;
+            while let Ok(Some(Ok(message))) =
+                tokio::time::timeout(std::time::Duration::from_secs(3), socket.next()).await
+            {
+                if let Ok(event) = serde_json::from_str::<serde_json::Value>(
+                    &message.into_text().unwrap_or_default(),
+                ) {
+                    if event["event"]["type"] == "message_created"
+                        && event["event"]["message"]["id"] == sent["id"]
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            assert!(found, "each authorized client must receive the message");
+        }
+        let (status, history) = request(
+            app,
+            "GET",
+            &format!("/v1/channels/{channel_id}/messages"),
+            Some(&second_token),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(history["items"][0]["body"], "Persisted two-client message");
+        sqlx::query("DELETE FROM users WHERE id=$1 OR id=$2")
+            .bind(first_id)
+            .bind(second_id)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 2);
+        assert_eq!(migrations.len(), 3);
         assert_eq!(migrations[0].version, 1);
         assert_eq!(migrations[1].version, 2);
+        assert_eq!(migrations[2].version, 3);
     }
 }

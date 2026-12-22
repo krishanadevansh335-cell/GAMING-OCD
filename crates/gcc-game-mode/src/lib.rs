@@ -1,4 +1,5 @@
 pub mod journal;
+mod session_lock;
 
 use gcc_core::{GccError, Result};
 pub use journal::{OperationRecord, SessionJournal, SessionState, JOURNAL_SCHEMA_VERSION};
@@ -8,6 +9,7 @@ pub use platform_windows::{
     SuspendedSession,
 };
 use serde::{Deserialize, Serialize};
+use session_lock::SessionStartLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::thread;
@@ -28,6 +30,9 @@ pub struct SessionStartOptions {
     pub game_exe: String,
     pub candidate_exes: Vec<String>,
     pub owner: String,
+    /// Optional long-lived process that owns the session lifecycle (for example Playnite).
+    /// The CLI process itself is short-lived and must not be recorded as the session owner.
+    pub owner_pid: Option<u32>,
     pub priority: ProcessPriorityLevel,
     pub switch_power_plan: bool,
     pub allow_power_switch_on_battery: bool,
@@ -47,6 +52,11 @@ pub enum RecoveryOutcome {
     ActiveSessionPreserved(SessionJournal),
 }
 
+pub enum SafeResumeOutcome {
+    Session(RecoveryOutcome),
+    Legacy(Option<SuspendedSession>),
+}
+
 pub struct GameModeController {
     pub active_profile: PerformanceProfile,
     freezer: ProcessFreezer,
@@ -60,8 +70,16 @@ impl Default for GameModeController {
 
 impl GameModeController {
     pub fn new() -> Self {
-        let _ = Self::recover_if_stale();
-        let _ = ProcessFreezer::recover_previous_session();
+        // A legacy suspended-process lock may still belong to a live unified
+        // session. Only recover it when no unified journal exists. A current
+        // journal is handled by recover_if_stale, which preserves live games.
+        if matches!(Self::recover_if_stale(), Ok(RecoveryOutcome::Idle)) {
+            if let Ok(_lock) = SessionStartLock::acquire() {
+                if matches!(SessionJournal::read_existing(), Ok(None)) {
+                    let _ = ProcessFreezer::recover_previous_session();
+                }
+            }
+        }
 
         Self {
             active_profile: PerformanceProfile::Performance,
@@ -83,8 +101,9 @@ impl GameModeController {
         opts: SessionStartOptions,
         spawn_watcher: bool,
     ) -> Result<ActiveGameModeSession> {
+        let _session_lock = SessionStartLock::acquire()?;
         // 1. Check if an active non-stale session already owns the system
-        if let Some(existing) = SessionJournal::read_existing().unwrap_or(None) {
+        if let Some(existing) = SessionJournal::read_existing()? {
             if Self::is_journal_live(&existing) {
                 return Err(GccError::Platform(format!(
                     "Conflicting active session '{}' owned by {} (PID {})",
@@ -92,12 +111,25 @@ impl GameModeController {
                 )));
             }
             // Stale journal from an earlier crash: recover cleanly before starting new session
-            let _ = Self::execute_recovery(&existing);
+            Self::execute_recovery(&existing)?;
         }
 
-        let owner_pid = std::process::id();
+        let owner_pid = opts.owner_pid.unwrap_or_else(std::process::id);
         let owner_creation_time = get_process_creation_time(owner_pid);
+        if opts.owner_pid.is_some() && owner_creation_time.is_none() {
+            return Err(GccError::Platform(format!(
+                "Could not verify session owner process {}",
+                owner_pid
+            )));
+        }
         let game_creation_time = get_process_creation_time(opts.game_pid);
+        #[cfg(target_os = "windows")]
+        if game_creation_time.is_none() {
+            return Err(GccError::Platform(format!(
+                "Could not verify game process {}",
+                opts.game_pid
+            )));
+        }
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -221,6 +253,7 @@ impl GameModeController {
                 game_exe: game_exe.to_string(),
                 candidate_exes,
                 owner: "tauri".into(),
+                owner_pid: None,
                 priority: ProcessPriorityLevel::Normal,
                 switch_power_plan: false,
                 allow_power_switch_on_battery: false,
@@ -229,8 +262,9 @@ impl GameModeController {
         )
     }
 
-    /// Stops and rolls back the active session unconditionally (used by `gcc-gamemode stop` / `resume`).
+    /// Stops and rolls back the active session unconditionally (used by `gcc-gamemode stop`).
     pub fn stop_active_session() -> Result<RecoveryOutcome> {
+        let _session_lock = SessionStartLock::acquire()?;
         match SessionJournal::read_existing()? {
             Some(journal) => {
                 let recovered = Self::execute_recovery(&journal)?;
@@ -240,9 +274,29 @@ impl GameModeController {
         }
     }
 
-    /// Recovers ONLY if the journal is genuinely stale (neither game PID nor owner PID is alive
-    /// with its recorded creation timestamp). Safe to call unconditionally on Playnite startup!
+    /// Recovers only after the game process recorded in the journal has exited or
+    /// its PID has been reused. Safe to call unconditionally during Playnite startup,
+    /// including when the short-lived CLI process that wrote the journal has exited.
     pub fn recover_if_stale() -> Result<RecoveryOutcome> {
+        let _session_lock = SessionStartLock::acquire()?;
+        Self::recover_if_stale_locked()
+    }
+
+    /// Runs stale-only unified recovery and, only when no unified journal
+    /// exists, resumes the legacy lockfile while holding the same transition
+    /// mutex. This closes the gap between checking for a journal and touching
+    /// legacy state during Playnite startup.
+    pub fn resume_safely() -> Result<SafeResumeOutcome> {
+        let _session_lock = SessionStartLock::acquire()?;
+        match Self::recover_if_stale_locked()? {
+            RecoveryOutcome::Idle => Ok(SafeResumeOutcome::Legacy(
+                ProcessFreezer::recover_previous_session()?,
+            )),
+            outcome => Ok(SafeResumeOutcome::Session(outcome)),
+        }
+    }
+
+    fn recover_if_stale_locked() -> Result<RecoveryOutcome> {
         let Some(journal) = SessionJournal::read_existing()? else {
             return Ok(RecoveryOutcome::Idle);
         };
@@ -254,9 +308,10 @@ impl GameModeController {
     }
 
     fn is_journal_live(journal: &SessionJournal) -> bool {
-        let game_live = is_pid_matching_creation(journal.game_pid, journal.game_creation_time);
-        let owner_live = is_pid_matching_creation(journal.owner_pid, journal.owner_creation_time);
-        game_live && owner_live
+        // A running game is the authoritative proof that the session is still
+        // active. The manager (Playnite/Tauri) can have exited independently;
+        // recovering then could interrupt the game while resuming its peers.
+        is_pid_matching_creation(journal.game_pid, journal.game_creation_time)
     }
 
     fn execute_recovery(journal: &SessionJournal) -> Result<SessionJournal> {
@@ -360,9 +415,7 @@ impl GameModeController {
         }
 
         // Game exited: execute full transactional recovery (process resume + power plan restore)
-        if let Ok(Some(journal)) = SessionJournal::read_existing() {
-            let _ = Self::execute_recovery(&journal);
-        } else {
+        if matches!(Self::recover_if_stale(), Ok(RecoveryOutcome::Idle)) {
             let _ = freezer.resume_session(&session);
         }
     }
@@ -444,7 +497,19 @@ fn is_pid_alive(pid: u32) -> bool {
         let success = GetExitCodeProcess(handle, &mut exit_code);
         CloseHandle(handle);
 
-        success != 0 && exit_code == STILL_ACTIVE
+        let query_succeeded = success != 0;
+        let is_active = query_succeeded && exit_code == STILL_ACTIVE;
+        if is_active {
+            return true;
+        }
+
+        // OpenProcess can fail for access reasons. Toolhelp still reports the
+        // PID, so preserve the session conservatively when the process exists
+        // but its creation time cannot be queried.
+        ProcessFreezer::new()
+            .enumerate_running_processes()
+            .map(|processes| processes.iter().any(|(process_id, _)| *process_id == pid))
+            .unwrap_or(false)
     }
     #[cfg(not(target_os = "windows"))]
     {

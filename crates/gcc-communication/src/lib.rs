@@ -38,15 +38,29 @@ pub struct ProfileUpdate {
 pub enum ClientEvent {
     Authenticate { token: String },
     Heartbeat,
+    Typing { channel_id: String, is_typing: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {
-    Authenticated { user_id: String },
-    Presence { user_id: String, online: bool },
+    Authenticated {
+        user_id: String,
+    },
+    Presence {
+        user_id: String,
+        online: bool,
+    },
     HeartbeatAck,
-    Error { code: String, message: String },
+    Social {
+        #[serde(skip_serializing, default)]
+        recipients: Vec<String>,
+        event: serde_json::Value,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
 }
 
 #[derive(Clone)]
@@ -142,6 +156,43 @@ impl CommunicationClient {
             .map_err(|e| request_error(&url, e))?;
         checked(response).await?;
         Ok(())
+    }
+    pub async fn request_json(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        if !path.starts_with("/v1/") || path.contains("..") || path.len() > 2048 {
+            return Err("Invalid communication API path.".into());
+        }
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|_| "Invalid communication API method.")?;
+        if ![
+            reqwest::Method::GET,
+            reqwest::Method::POST,
+            reqwest::Method::PATCH,
+            reqwest::Method::DELETE,
+        ]
+        .contains(&method)
+        {
+            return Err("Unsupported communication API method.".into());
+        }
+        let url = format!("{}{path}", self.base_url);
+        let mut request = self.http.request(method, &url).bearer_auth(token);
+        if let Some(value) = body {
+            request = request.json(&value);
+        }
+        let response = request.send().await.map_err(|e| request_error(&url, e))?;
+        let response = checked(response).await?;
+        if response.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(serde_json::Value::Null);
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| format!("Invalid communication service response: {e}"))
     }
     pub fn websocket_url(&self) -> String {
         format!(

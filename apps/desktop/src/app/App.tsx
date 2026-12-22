@@ -14,6 +14,7 @@ import type { LaunchOutcome } from '../types/game';
 import { AccountGate } from '../components/communication/AccountGate';
 import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
+import { CommunicationPage } from '../pages/Communication/CommunicationPage';
 
 export const App: React.FC = () => {
   const [accountGateOpen, setAccountGateOpen] = useState(false);
@@ -71,6 +72,8 @@ export const App: React.FC = () => {
         return <StreamingPage />;
       case 'settings':
         return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+      case 'communication':
+        return <CommunicationPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       default:
         return <LibraryPage />;
     }

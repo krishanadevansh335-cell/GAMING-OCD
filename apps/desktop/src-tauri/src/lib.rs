@@ -47,6 +47,7 @@ pub fn run() {
             commands::communication::communication_restore_session,
             commands::communication::communication_storage_warning,
             commands::communication::communication_update_profile,
+            commands::communication::communication_api_request,
             commands::communication::communication_connection_status,
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
