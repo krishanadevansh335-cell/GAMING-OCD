@@ -105,7 +105,9 @@ impl GameProvider for SteamScanner {
                                 title: format!("Steam App {}", app_id),
                                 platform: PlatformId::Steam,
                                 launcher: Some("steam".into()),
-                                launch_action: LaunchAction::SteamUri { app_id },
+                                launch_action: LaunchAction::Unsupported {
+                                    reason: "Owned in Steam but not installed".into(),
+                                },
                                 install_directory: None,
                                 launch_arguments: vec![],
                                 target: if cfg!(target_os = "windows") {
