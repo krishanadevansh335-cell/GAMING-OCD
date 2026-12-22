@@ -283,6 +283,7 @@ mod tests {
         assert_eq!(parsed, GUID_HIGH_PERFORMANCE);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn current_process_creation_time_exists() {
         let pid = std::process::id();
