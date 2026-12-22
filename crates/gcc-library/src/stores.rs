@@ -218,9 +218,69 @@ impl GameProvider for HeroicScanner {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             discover_installed: true,
+            discover_owned: true,
             launch: true,
             ..Default::default()
         }
+    }
+
+    fn discover_owned(&self) -> Result<Vec<GameEntry>> {
+        let mut games = Vec::new();
+        for root in heroic_config_roots() {
+            let store_cache = root.join("store_cache");
+            for (file, runner, key) in [
+                ("legendary_library.json", "legendary", "library"),
+                ("gog_library.json", "gog", "games"),
+                ("nile_library.json", "nile", "library"),
+            ] {
+                if let Some(json) = read_json(&store_cache.join(file))? {
+                    if let Some(items) = json.get(key).and_then(Value::as_array) {
+                        for item in items {
+                            if item.get("is_installed").and_then(Value::as_bool) == Some(true) {
+                                continue;
+                            }
+                            let Some(app_name) = item
+                                .get("app_name")
+                                .or_else(|| item.get("id"))
+                                .and_then(Value::as_str)
+                            else {
+                                continue;
+                            };
+                            let title = item
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .unwrap_or(app_name)
+                                .to_string();
+                            let external_id = format!("{runner}:{app_name}");
+                            let provider_game_id =
+                                ProviderGameId::new(ProviderId::Heroic, external_id);
+                            games.push(GameEntry {
+                                id: GameId::for_provider_game(&provider_game_id),
+                                provider_game_id,
+                                title,
+                                platform: PlatformId::Heroic,
+                                launcher: Some("heroic".into()),
+                                launch_action: LaunchAction::Unsupported {
+                                    reason: "Owned in Heroic but not installed".into(),
+                                },
+                                install_directory: None,
+                                launch_arguments: vec![],
+                                target: if cfg!(target_os = "windows") {
+                                    ExecutionTarget::NativeWindows
+                                } else {
+                                    ExecutionTarget::NativeLinux
+                                },
+                                is_favorite: false,
+                                is_installed: false,
+                                legacy_ids: vec![],
+                                metadata: GameMetadata::default(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(games)
     }
 
     fn discover_installed(&self) -> Result<Vec<GameEntry>> {

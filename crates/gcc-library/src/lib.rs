@@ -80,6 +80,51 @@ impl GameProvider for SteamScanner {
         games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
         Ok(games)
     }
+
+    fn discover_owned(&self) -> Result<Vec<GameEntry>> {
+        let Some(steam_root) = Self::find_steam_root() else {
+            return Ok(vec![]);
+        };
+        let userdata = steam_root.join("userdata");
+        if !userdata.is_dir() {
+            return Ok(vec![]);
+        }
+
+        let mut games = Vec::new();
+        let mut seen = HashSet::new();
+        if let Ok(users) = fs::read_dir(&userdata) {
+            for user in users.flatten() {
+                let localconfig = user.path().join("config").join("localconfig.vdf");
+                if let Ok(content) = fs::read_to_string(&localconfig) {
+                    for app_id in Self::parse_localconfig_apps(&content) {
+                        if app_id != "228980" && seen.insert(app_id.clone()) {
+                            let provider_game_id = ProviderGameId::new(ProviderId::Steam, app_id.clone());
+                            games.push(GameEntry {
+                                id: GameId::for_provider_game(&provider_game_id),
+                                provider_game_id,
+                                title: format!("Steam App {}", app_id),
+                                platform: PlatformId::Steam,
+                                launcher: Some("steam".into()),
+                                launch_action: LaunchAction::SteamUri { app_id },
+                                install_directory: None,
+                                launch_arguments: vec![],
+                                target: if cfg!(target_os = "windows") {
+                                    ExecutionTarget::NativeWindows
+                                } else {
+                                    ExecutionTarget::NativeLinux
+                                },
+                                is_favorite: false,
+                                is_installed: false,
+                                legacy_ids: vec![],
+                                metadata: GameMetadata::default(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(games)
+    }
 }
 
 impl SteamScanner {
@@ -224,6 +269,41 @@ impl SteamScanner {
             }
         }
         None
+    }
+
+    fn parse_localconfig_apps(content: &str) -> Vec<String> {
+        let mut app_ids = Vec::new();
+        let mut in_apps = false;
+        let mut depth: i32 = 0;
+
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if !in_apps {
+                if trimmed.eq_ignore_ascii_case("\"apps\"") {
+                    in_apps = true;
+                    depth = 0;
+                }
+                continue;
+            }
+            if trimmed == "{" {
+                depth += 1;
+                continue;
+            }
+            if trimmed == "}" {
+                depth -= 1;
+                if depth <= 0 {
+                    break;
+                }
+                continue;
+            }
+            if depth == 1 && trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() > 2 {
+                let key = &trimmed[1..trimmed.len() - 1];
+                if key.chars().all(|c| c.is_ascii_digit()) {
+                    app_ids.push(key.to_string());
+                }
+            }
+        }
+        app_ids
     }
 
     fn parse_library_folders_vdf(content: &str) -> Vec<PathBuf> {
