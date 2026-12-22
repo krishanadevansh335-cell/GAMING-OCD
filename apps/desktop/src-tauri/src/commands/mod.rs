@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod communication;
+pub mod frames;
 pub mod games;
 pub mod performance;
 pub mod recording;

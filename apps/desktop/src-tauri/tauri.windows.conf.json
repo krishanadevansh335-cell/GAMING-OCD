@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/PresentMon"],
+    "resources": {
+      "binaries/PresentMon-LICENSE.txt": "licenses/PresentMon-LICENSE.txt",
+      "binaries/PresentMon-NOTICE.txt": "licenses/PresentMon-NOTICE.txt"
+    }
+  }
+}

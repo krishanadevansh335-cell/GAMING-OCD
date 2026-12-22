@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Shield, Plus, Trash2, Check } from 'lucide-react';
 import { tauriBridge } from '../../services/tauriBridge';
 import { LivePerformance } from './LivePerformance';
+import { FramePerformance } from './FramePerformance';
 
 export const PerformancePage: React.FC = () => {
   const [keepRunning, setKeepRunning] = useState<string[]>([]);
@@ -50,6 +51,7 @@ export const PerformancePage: React.FC = () => {
       </header>
 
       <LivePerformance />
+      <FramePerformance />
 
       {errorNotice && <p className="rounded-lg border border-rose-900/60 bg-rose-950/30 p-3 text-sm text-rose-300" role="alert">{errorNotice}</p>}
 
