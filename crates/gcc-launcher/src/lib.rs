@@ -5,6 +5,65 @@ use gcc_core::{
 use gcc_game_mode::GameModeController;
 use std::path::Path;
 use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+/// Lists running processes as `(pid, executable_name)` pairs, the same way on
+/// every supported desktop OS. Used to confirm that a store client (Steam,
+/// Epic, Heroic) actually started a game after GCC merely handed off a launch
+/// request to it — a handoff on its own does not prove the game process ran.
+pub fn enumerate_running_processes() -> Result<Vec<(u32, String)>> {
+    #[cfg(target_os = "windows")]
+    {
+        platform_windows::ProcessFreezer::new().enumerate_running_processes()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        platform_linux::enumerate_running_processes()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Ok(vec![])
+    }
+}
+
+/// Polls the running-process list until one of `candidate_exes` (matched
+/// case-insensitively by file name) appears, or `timeout` elapses. Returns the
+/// matched `(pid, executable_name)`. A store client can take a while to update,
+/// show an anti-cheat splash, or otherwise delay the actual game process, so
+/// this is a bounded wait rather than a single snapshot.
+pub fn wait_for_candidate_process(
+    candidate_exes: &[String],
+    timeout: Duration,
+) -> Option<(u32, String)> {
+    if candidate_exes.is_empty() {
+        return None;
+    }
+    let start = Instant::now();
+    loop {
+        if let Ok(running) = enumerate_running_processes() {
+            if let Some(found) = running.into_iter().find(|(_, exe_name)| {
+                candidate_exes
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(exe_name))
+            }) {
+                return Some(found);
+            }
+        }
+        if start.elapsed() >= timeout {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+}
+
+/// True while a previously matched candidate pid is still present in the
+/// running-process list. Used to detect when a store-launched game exits,
+/// since (unlike a directly spawned `Child`) GCC holds no OS handle on it.
+pub fn is_candidate_process_running(pid: u32) -> bool {
+    enumerate_running_processes()
+        .map(|running| running.iter().any(|(running_pid, _)| *running_pid == pid))
+        .unwrap_or(false)
+}
 
 pub struct LauncherService {
     /// Kept for the existing Game Mode settings screen. Launching does not start
@@ -210,6 +269,40 @@ mod tests {
     use super::*;
     use gcc_core::{ExecutionTarget, GameId, GameMetadata, PlatformId, ProviderGameId};
     use uuid::Uuid;
+
+    #[test]
+    fn wait_for_candidate_process_returns_none_without_candidates() {
+        assert!(wait_for_candidate_process(&[], Duration::from_millis(50)).is_none());
+    }
+
+    #[test]
+    fn wait_for_candidate_process_finds_our_own_running_process() {
+        // Our own test binary is itself a running process, so a candidate list
+        // built from `enumerate_running_processes()`'s report of our own pid
+        // should resolve within the timeout instead of waiting it out.
+        let running = enumerate_running_processes().expect("process list should be readable");
+        let our_pid = std::process::id();
+        let Some((_, our_exe_name)) = running.iter().find(|(pid, _)| *pid == our_pid) else {
+            // Some sandboxed CI environments restrict process enumeration entirely;
+            // skip rather than fail when we can't even see our own process.
+            return;
+        };
+        let found =
+            wait_for_candidate_process(&[our_exe_name.clone()], Duration::from_secs(5));
+        assert_eq!(found.map(|(pid, _)| pid), Some(our_pid));
+        assert!(is_candidate_process_running(our_pid));
+    }
+
+    #[test]
+    fn wait_for_candidate_process_gives_up_after_the_timeout() {
+        let start = Instant::now();
+        let found = wait_for_candidate_process(
+            &["definitely-not-a-real-executable-name.exe".to_owned()],
+            Duration::from_millis(200),
+        );
+        assert!(found.is_none());
+        assert!(start.elapsed() >= Duration::from_millis(200));
+    }
 
     fn game(action: LaunchAction) -> GameEntry {
         let provider_game_id = ProviderGameId::new(ProviderId::Manual, "test");

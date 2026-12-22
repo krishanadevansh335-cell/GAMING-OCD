@@ -560,11 +560,17 @@ pub fn launch_game_by_id(
             outcome
         }
         Ok(LaunchExecution::HandedOff(outcome)) => {
+            // A handoff only proves GCC asked Steam/Epic/Heroic to launch the
+            // game; it is not proof the game process actually started (the
+            // client can be updating, show an anti-cheat splash, or fail
+            // silently). Leave `ended_at` unset and keep verifying in the
+            // background instead of recording this as a finished, successful
+            // session.
             session.status = GameSessionStatus::ClientHandoff;
-            session.ended_at = Some(gcc_database::timestamp_now());
             database
                 .insert_session(&session)
                 .map_err(|error| format!("Could not save client handoff: {error}"))?;
+            spawn_store_launch_verification(app.clone(), game.clone(), session.clone());
             outcome
         }
         Ok(LaunchExecution::Unsupported(outcome)) => {
@@ -591,6 +597,110 @@ pub fn launch_game_by_id(
     };
     let _ = app.emit("game-launch-lifecycle", outcome.clone());
     Ok(outcome)
+}
+
+/// After a Steam/Epic/Heroic store handoff, watches for the game's own
+/// process to actually appear (and later exit), updating the saved session
+/// and emitting `game-launch-lifecycle` events as GCC learns more — the same
+/// way a direct executable launch already does. Runs on a background thread
+/// so the handoff itself stays fast; errors are logged rather than
+/// propagated, since GCC already reported the handoff succeeded.
+fn spawn_store_launch_verification(
+    app: tauri::AppHandle,
+    game: GameEntry,
+    session: GameSessionRecord,
+) {
+    const VERIFICATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+    let Some(install_directory) = game.install_directory.clone() else {
+        return;
+    };
+    let candidates = gcc_library::discover_game_executables(std::path::Path::new(&install_directory));
+    if candidates.is_empty() {
+        eprintln!(
+            "GCC could not find a candidate executable under {install_directory} to verify {} started.",
+            game.title
+        );
+        return;
+    }
+
+    let launch_token = session.id;
+    let game_id = game.id;
+    let game_title = game.title;
+
+    let spawned = std::thread::Builder::new()
+        .name(format!("gcc-store-launch-verify-{launch_token}"))
+        .spawn(move || {
+            let Some((pid, _exe_name)) =
+                gcc_launcher::wait_for_candidate_process(&candidates, VERIFICATION_TIMEOUT)
+            else {
+                let mut unverified = session.clone();
+                unverified.ended_at = Some(gcc_database::timestamp_now());
+                unverified.details = serde_json::json!({
+                    "tracking_error": "Handed the launch request to the store client, but could not confirm the game process started before the verification window ran out."
+                });
+                if let Ok(database) = database_for_app(&app) {
+                    if let Err(error) = database.insert_session(&unverified) {
+                        eprintln!(
+                            "GCC could not persist unverified handoff session {launch_token}: {error}"
+                        );
+                    }
+                }
+                return;
+            };
+
+            let process = gcc_core::ProcessIdentity { pid, launch_token };
+            let mut running_session = session.clone();
+            running_session.status = GameSessionStatus::Running;
+            running_session.process_pid = Some(pid);
+            if let Ok(database) = database_for_app(&app) {
+                if let Err(error) = database.insert_session(&running_session) {
+                    eprintln!("GCC could not persist running handoff session {launch_token}: {error}");
+                }
+            }
+            let _ = app.emit(
+                "game-launch-lifecycle",
+                LaunchOutcome::Running {
+                    game_id: game_id.clone(),
+                    game_title: game_title.clone(),
+                    process: process.clone(),
+                    session_id: launch_token,
+                    tracking_error: None,
+                },
+            );
+
+            let started_at = std::time::Instant::now();
+            while gcc_launcher::is_candidate_process_running(pid) {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+            let playtime_seconds = started_at.elapsed().as_secs();
+
+            let mut exited_session = running_session;
+            exited_session.status = GameSessionStatus::Exited;
+            exited_session.ended_at = Some(gcc_database::timestamp_now());
+            exited_session.playtime_seconds = playtime_seconds;
+            let tracking_error = match database_for_app(&app) {
+                Ok(database) => database.insert_session(&exited_session).err().map(|error| {
+                    format!("Could not persist completed store-launch session: {error}")
+                }),
+                Err(error) => Some(format!("Could not open session database: {error}")),
+            };
+            let _ = app.emit(
+                "game-launch-lifecycle",
+                LaunchOutcome::Exited {
+                    game_id,
+                    game_title,
+                    process,
+                    exit_code: None,
+                    playtime_seconds,
+                    tracking_error,
+                },
+            );
+        });
+
+    if let Err(error) = spawned {
+        eprintln!("GCC could not start store-launch verification thread: {error}");
+    }
 }
 
 #[tauri::command]
