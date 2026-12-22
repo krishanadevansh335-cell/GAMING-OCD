@@ -9,6 +9,7 @@ authors.workspace = true
 gcc-core = { path = "../gcc-core" }
 gcc-game-mode = { path = "../gcc-game-mode" }
 platform-windows = { path = "../../platform/windows" }
+platform-linux = { path = "../../platform/linux" }
 uuid = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
