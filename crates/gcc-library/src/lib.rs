@@ -569,7 +569,11 @@ fn collect_exes(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<String
                             || lower.contains("vcredist")
                             || lower.contains("dxsetup")
                             || lower.contains("dotnet")
-                            || lower.contains("install");
+                            || lower.contains("install")
+                            || lower.contains("anticheat")
+                            || lower.contains("anti_cheat")
+                            || lower.contains("gameservicelauncher")
+                            || lower.contains("battleye");
                         if !skip && !out.iter().any(|x| x.eq_ignore_ascii_case(fname)) {
                             out.push(fname.to_string());
                         }

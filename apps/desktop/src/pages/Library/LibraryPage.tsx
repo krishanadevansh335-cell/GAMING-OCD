@@ -227,10 +227,16 @@ export const LibraryPage: React.FC = () => {
               const duration = seconds >= 3600
                 ? `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
                 : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+              const verification = typeof session.details === 'object' && session.details !== null
+                ? (session.details as Record<string, unknown>).verification
+                : undefined;
+              const statusLabel = session.status === 'client_handoff' && verification === 'unverified'
+                ? 'unverified handoff'
+                : session.status.replace('_', ' ');
               return (
                 <div key={session.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                   <div><p className="font-semibold text-neutral-100">{game?.title ?? 'Game'}</p><p className="text-xs text-neutral-500">{new Date(Number(session.started_at) * 1000).toLocaleString()}</p></div>
-                  <div className="text-right"><p className="capitalize text-neutral-200">{session.status.replace('_', ' ')}</p><p className="text-xs text-neutral-500">{duration}{session.process_pid ? ` · PID ${session.process_pid}` : ''}</p></div>
+                  <div className="text-right"><p className="capitalize text-neutral-200">{statusLabel}</p><p className="text-xs text-neutral-500">{duration}{session.process_pid ? ` · PID ${session.process_pid}` : ''}</p></div>
                 </div>
               );
             })}

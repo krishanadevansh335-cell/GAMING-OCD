@@ -100,19 +100,22 @@ export const useGameStore = create<GameState>((set, get) => ({
       set({ isLoading: false });
     }
   },
-  updateLaunchLifecycle: (outcome) => set(state => {
-    const current = state.activeSession;
-    if (current?.status === 'requested' && current.launch_token && outcome.status !== 'requested'
-      && 'process' in outcome && current.launch_token !== outcome.process.launch_token) return {};
-    if (current?.status === 'exited' && outcome.status === 'running'
-      && current.process.launch_token === outcome.process.launch_token) return {};
-    if (current?.status === 'requested' && current.launch_token && outcome.status === 'requested'
-      && current.launch_token !== outcome.launch_token) return {};
-    if (
-      outcome.status === 'exited'
-      && state.activeSession?.status === 'running'
-      && state.activeSession.process.launch_token !== outcome.process.launch_token
-    ) return {};
-    return { activeSession: outcome };
-  }),
+  updateLaunchLifecycle: (outcome) => {
+    set(state => {
+      const current = state.activeSession;
+      if (current?.status === 'requested' && current.launch_token && outcome.status !== 'requested'
+        && 'process' in outcome && current.launch_token !== outcome.process.launch_token) return {};
+      if (current?.status === 'exited' && outcome.status === 'running'
+        && current.process.launch_token === outcome.process.launch_token) return {};
+      if (current?.status === 'requested' && current.launch_token && outcome.status === 'requested'
+        && current.launch_token !== outcome.launch_token) return {};
+      if (
+        outcome.status === 'exited'
+        && state.activeSession?.status === 'running'
+        && state.activeSession.process.launch_token !== outcome.process.launch_token
+      ) return {};
+      return { activeSession: outcome };
+    });
+    if (outcome.status !== 'requested') void get().loadSessions();
+  },
 }));

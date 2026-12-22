@@ -561,6 +561,7 @@ impl LocalDatabase {
                    playtime_seconds, process_pid, details_json)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET status = excluded.status,
+                   started_at = excluded.started_at,
                    ended_at = excluded.ended_at, playtime_seconds = excluded.playtime_seconds,
                    process_pid = excluded.process_pid, details_json = excluded.details_json",
                 params![
@@ -1115,6 +1116,34 @@ mod tests {
         assert_eq!(history[0].playtime_seconds, 61);
         assert_eq!(history[0].process_pid, Some(9876));
         assert_eq!(db.get_sessions(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unverified_store_handoff_is_persisted_without_a_fake_process() {
+        let mut db = LocalDatabase::open_in_memory().unwrap();
+        let game = game("Unverified handoff fixture", "session-unverified");
+        db.sync_discovered_games(&[game.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let session = GameSessionRecord {
+            id: GameId::new().as_uuid(),
+            game_id: game.id,
+            status: GameSessionStatus::ClientHandoff,
+            started_at: timestamp_now(),
+            ended_at: Some(timestamp_now()),
+            playtime_seconds: 0,
+            process_pid: None,
+            details: serde_json::json!({
+                "verification": "unverified",
+                "reason": "No candidate process appeared."
+            }),
+        };
+        db.insert_session(&session).unwrap();
+
+        let stored = db.get_sessions(Some(&session.game_id)).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].status, GameSessionStatus::ClientHandoff);
+        assert_eq!(stored[0].process_pid, None);
+        assert_eq!(stored[0].details["verification"], "unverified");
     }
 
     #[test]

@@ -8,7 +8,7 @@ export const navItems: NavigationItem[] = [
   { id: 'performance', label: 'Performance', icon: Cpu },
   { id: 'streaming', label: 'Streaming', icon: Radio },
   { id: 'audio', label: 'Audio Studio', icon: AudioLines },
-  { id: 'communication', label: 'Communication', icon: MessageCircle },
+  { id: 'communication', label: 'Social', icon: MessageCircle },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ];
 

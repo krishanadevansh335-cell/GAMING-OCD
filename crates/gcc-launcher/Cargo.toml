@@ -10,3 +10,6 @@ gcc-core = { path = "../gcc-core" }
 gcc-game-mode = { path = "../gcc-game-mode" }
 platform-windows = { path = "../../platform/windows" }
 uuid = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+platform-linux = { path = "../../platform/linux" }

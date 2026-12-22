@@ -20,7 +20,12 @@ use gcc_communication::{
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
-use std::{env, net::SocketAddr};
+use std::{
+    collections::HashMap,
+    env,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
@@ -31,6 +36,47 @@ mod social;
 pub(crate) struct AppState {
     pub(crate) db: PgPool,
     pub(crate) presence: broadcast::Sender<ServerEvent>,
+    connections: Arc<Mutex<HashMap<Uuid, usize>>>,
+}
+impl AppState {
+    fn new(db: PgPool, presence: broadcast::Sender<ServerEvent>) -> Self {
+        Self {
+            db,
+            presence,
+            connections: Arc::default(),
+        }
+    }
+
+    fn connection_opened(&self, user_id: Uuid) -> bool {
+        let Ok(mut connections) = self.connections.lock() else {
+            return false;
+        };
+        let count = connections.entry(user_id).or_default();
+        *count = count.saturating_add(1);
+        *count == 1
+    }
+
+    fn connection_closed(&self, user_id: Uuid) -> bool {
+        let Ok(mut connections) = self.connections.lock() else {
+            return false;
+        };
+        let Some(count) = connections.get_mut(&user_id) else {
+            return false;
+        };
+        if *count > 1 {
+            *count -= 1;
+            return false;
+        }
+        connections.remove(&user_id);
+        true
+    }
+
+    fn online_users(&self) -> Vec<Uuid> {
+        self.connections
+            .lock()
+            .map(|connections| connections.keys().copied().collect())
+            .unwrap_or_default()
+    }
 }
 #[derive(Debug)]
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) &'static str);
@@ -54,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPool::connect(&url).await?;
     sqlx::migrate!().run(&db).await?;
     let (presence, _) = broadcast::channel(512);
-    let app = build_router(AppState { db, presence });
+    let app = build_router(AppState::new(db, presence));
     let addr: SocketAddr = env::var("GCC_COMMUNICATION_BIND")
         .unwrap_or_else(|_| "127.0.0.1:47832".into())
         .parse()?;
@@ -374,15 +420,37 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
     let mut presence_events = s.presence.subscribe();
     let mut heartbeat_deadline = tokio::time::interval(std::time::Duration::from_secs(15));
     let mut last_heartbeat = std::time::Instant::now();
-    let _ = s.presence.send(ServerEvent::Presence {
-        user_id: user_id.to_string(),
-        online: true,
-    });
-    let _ =
-        sqlx::query("INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_online')")
-            .bind(user_id)
-            .execute(&s.db)
-            .await;
+    if s.connection_opened(user_id) {
+        let _ = s.presence.send(ServerEvent::Presence {
+            user_id: user_id.to_string(),
+            online: true,
+        });
+        let _ = sqlx::query(
+            "INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_online')",
+        )
+        .bind(user_id)
+        .execute(&s.db)
+        .await;
+    }
+    for online_user in s.online_users() {
+        if online_user != user_id
+            && social::can_see_presence(&s.db, user_id, online_user)
+                .await
+                .unwrap_or(false)
+        {
+            let event = ServerEvent::Presence {
+                user_id: online_user.to_string(),
+                online: true,
+            };
+            if socket
+                .send(Message::Text(serde_json::to_string(&event).unwrap().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
     loop {
         tokio::select! {
             message = socket.recv() => match message {
@@ -406,23 +474,33 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
             event = presence_events.recv() => if let Ok(event) = event {
                 let visible = match &event {
                     ServerEvent::Social { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
+                    ServerEvent::Presence { user_id: other, .. } => {
+                        match Uuid::parse_str(other) {
+                            Ok(other_id) if other_id != user_id => social::can_see_presence(&s.db, user_id, other_id).await.unwrap_or(false),
+                            _ => false,
+                        }
+                    }
                     _ => true,
                 };
-                if visible { let _ = socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await; }
+                if visible && socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await.is_err() {
+                    break;
+                }
             },
             _ = heartbeat_deadline.tick() => if last_heartbeat.elapsed() > std::time::Duration::from_secs(60) { break; }
         }
     }
-    let _ = s.presence.send(ServerEvent::Presence {
-        user_id: user_id.to_string(),
-        online: false,
-    });
-    let _ = sqlx::query(
-        "INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_offline')",
-    )
-    .bind(user_id)
-    .execute(&s.db)
-    .await;
+    if s.connection_closed(user_id) {
+        let _ = s.presence.send(ServerEvent::Presence {
+            user_id: user_id.to_string(),
+            online: false,
+        });
+        let _ = sqlx::query(
+            "INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_offline')",
+        )
+        .bind(user_id)
+        .execute(&s.db)
+        .await;
+    }
 }
 
 #[cfg(test)]
@@ -469,12 +547,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn presence_stays_online_until_the_last_session_disconnects() {
+        let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
+            .unwrap();
+        let (presence, _) = broadcast::channel(8);
+        let state = AppState::new(db, presence);
+        let user_id = Uuid::new_v4();
+
+        assert!(state.connection_opened(user_id));
+        assert!(!state.connection_opened(user_id));
+        assert_eq!(state.online_users(), vec![user_id]);
+        assert!(!state.connection_closed(user_id));
+        assert_eq!(state.online_users(), vec![user_id]);
+        assert!(state.connection_closed(user_id));
+        assert!(state.online_users().is_empty());
+    }
+
+    #[tokio::test]
     async fn protected_profile_api_rejects_requests_without_a_session() {
         use tower::ServiceExt;
         let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
             .unwrap();
         let (presence, _) = broadcast::channel(8);
-        let response = build_router(AppState { db, presence })
+        let response = build_router(AppState::new(db, presence))
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/v1/me")
@@ -492,7 +587,7 @@ mod tests {
         let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
             .unwrap();
         let (presence, _) = broadcast::channel(8);
-        let app = build_router(AppState { db, presence });
+        let app = build_router(AppState::new(db, presence));
         let id = "00000000-0000-0000-0000-000000000001";
         let community = format!("/v1/communities/{id}");
         let channel = format!("/v1/channels/{id}");
@@ -592,10 +687,7 @@ mod tests {
         let db = PgPool::connect(&database_url).await.unwrap();
         sqlx::migrate!().run(&db).await.unwrap();
         let (presence, _) = broadcast::channel(16);
-        let app = build_router(AppState {
-            db: db.clone(),
-            presence,
-        });
+        let app = build_router(AppState::new(db.clone(), presence));
         let username = format!("t_{}", &Uuid::new_v4().simple().to_string()[..20]);
         let email = format!("{username}@example.test");
         let password = "Correct-Horse-42-Orange";
@@ -641,10 +733,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = axum::serve(
                 listener,
-                build_router(AppState {
-                    db: websocket_db,
-                    presence,
-                }),
+                build_router(AppState::new(websocket_db, presence)),
             )
             .await;
         });
@@ -774,7 +863,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            let _ = axum::serve(listener, build_router(AppState { db, presence })).await;
+            let _ = axum::serve(listener, build_router(AppState::new(db, presence))).await;
         });
         let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/v1/events"))
             .await
@@ -821,11 +910,38 @@ mod tests {
         let second_name = format!("msg_b_{}", &Uuid::new_v4().simple().to_string()[..10]);
         let (first_id, first_token) = make_user(&db, &first_name).await;
         let (second_id, second_token) = make_user(&db, &second_name).await;
+        assert!(!social::can_see_presence(&db, first_id, second_id)
+            .await
+            .unwrap());
+        sqlx::query(
+            "INSERT INTO friendships(id,requester_id,addressee_id,state) VALUES($1,$2,$3,'accepted')",
+        )
+        .bind(Uuid::new_v4())
+        .bind(first_id)
+        .bind(second_id)
+        .execute(&db)
+        .await
+        .unwrap();
+        assert!(social::can_see_presence(&db, first_id, second_id)
+            .await
+            .unwrap());
+        sqlx::query("INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)")
+            .bind(first_id)
+            .bind(second_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(!social::can_see_presence(&db, first_id, second_id)
+            .await
+            .unwrap());
+        sqlx::query("DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2")
+            .bind(first_id)
+            .bind(second_id)
+            .execute(&db)
+            .await
+            .unwrap();
         let (presence, _) = broadcast::channel(64);
-        let app = build_router(AppState {
-            db: db.clone(),
-            presence,
-        });
+        let app = build_router(AppState::new(db.clone(), presence));
         async fn request(
             app: axum::Router,
             method: &str,
@@ -857,6 +973,35 @@ mod tests {
                 serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
             )
         }
+        let (status, conversation) = request(
+            app.clone(),
+            "POST",
+            "/v1/conversations",
+            Some(&first_token),
+            serde_json::json!({"user_ids":[second_id.to_string()]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, conversations) = request(
+            app.clone(),
+            "GET",
+            "/v1/conversations",
+            Some(&first_token),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let listed_conversation = conversations
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == conversation["id"])
+            .expect("new direct conversation should be listed");
+        assert!(listed_conversation["other_names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == &serde_json::Value::String(second_name.clone())));
         let (status, community) = request(
             app.clone(),
             "POST",
