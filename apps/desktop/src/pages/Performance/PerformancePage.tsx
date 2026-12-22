@@ -1,21 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { Shield, Plus, Trash2, Check } from 'lucide-react';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { tauriBridge } from '../../services/tauriBridge';
 import { LivePerformance } from './LivePerformance';
+import { GameModePresets } from './GameModePresets';
+import { FramePerformance } from './FramePerformance';
+import { HudControls } from './PerformanceHud';
+import { SaveManager } from './SaveManager';
+import { SystemStats } from '../../types/game';
 
 export const PerformancePage: React.FC = () => {
   const [keepRunning, setKeepRunning] = useState<string[]>([]);
+  const [defaults, setDefaults] = useState<string[]>([]);
   const [newExe, setNewExe] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [system, setSystem] = useState<SystemStats | null>(null);
 
   useEffect(() => {
+    if (isTauri()) {
+      invoke<string[]>('get_default_keep_running').then(setDefaults).catch(error => setErrorNotice(String(error)));
+    }
+    tauriBridge.getSystemSummary().then(setSystem).catch(() => {});
     tauriBridge.getGameModeConfig().then((cfg) => {
       setKeepRunning(cfg.keep_running);
     }).catch((error) => setErrorNotice(String(error)));
   }, []);
 
   const persistList = async (updated: string[]) => {
+    updated = [...defaults, ...updated.filter(item => !defaults.some(base => base.toLowerCase() === item.toLowerCase()))];
     setKeepRunning(updated);
     setErrorNotice(null);
     try {
@@ -50,6 +63,16 @@ export const PerformancePage: React.FC = () => {
       </header>
 
       <LivePerformance />
+      <GameModePresets />
+      <FramePerformance />
+      <HudControls />
+      <SaveManager />
+
+      {system?.bazzite && <section className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-5">
+        <h3 className="font-bold text-white">Bazzite environment</h3>
+        <p className="text-sm text-neutral-400">Bazzite detected · {system.steam_gaming_mode ? 'Steam Gaming Mode environment detected' : 'Desktop environment'}</p>
+        <p className="mt-2 text-xs text-neutral-400">Steam library discovery and URI handoff use the Linux adapter. Runtime verification on Bazzite is still pending.</p>
+      </section>}
 
       {errorNotice && <p className="rounded-lg border border-rose-900/60 bg-rose-950/30 p-3 text-sm text-rose-300" role="alert">{errorNotice}</p>}
 
@@ -73,6 +96,14 @@ export const PerformancePage: React.FC = () => {
           )}
         </div>
 
+        <div>
+          <h4 className="font-semibold text-neutral-200">Built-in protected apps</h4>
+          <p className="mb-2 text-xs text-neutral-400">Included by default for voice, Steam and overlays.</p>
+          <div className="flex flex-wrap gap-2">
+            {defaults.map(exe => <span key={exe} className="rounded-lg border border-emerald-800/50 bg-emerald-950/30 px-3 py-1.5 text-xs text-emerald-300">{exe} · Built-in</span>)}
+          </div>
+        </div>
+        <h4 className="font-semibold text-neutral-200">Custom apps</h4>
         <form onSubmit={handleAddExe} className="flex gap-2">
           <input
             type="text"
@@ -91,7 +122,7 @@ export const PerformancePage: React.FC = () => {
         </form>
 
         <div className="flex flex-wrap gap-2 pt-1">
-          {keepRunning.map((exe) => (
+          {keepRunning.filter(exe => !defaults.some(base => base.toLowerCase() === exe.toLowerCase())).map((exe) => (
             <div
               key={exe}
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-200"

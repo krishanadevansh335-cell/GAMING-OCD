@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { FilePlus2, Gamepad2, Heart, Library, Play, RefreshCw, Search, X } from 'lucide-react';
 import { useGameStore } from '../../stores/useGameStore';
 import { tauriBridge } from '../../services/tauriBridge';
@@ -8,17 +9,40 @@ import { describeLaunchOutcome, filterGames } from '../../services/libraryModel.
 
 const platforms: Platform[] = ['Steam', 'Epic', 'Gog', 'Heroic', 'Manual'];
 const platformLabel = (platform: Platform) => platform === 'Gog' ? 'GOG' : platform;
+const isUnverifiedSteamConfigEntry = (game: Game) =>
+  game.platform === 'Steam'
+  && !game.is_installed
+  && game.title.startsWith('Steam App ')
+  && game.launch_action.kind === 'unsupported';
 
-function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
+function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSaved, onProfile }: {
   game: Game;
   favorite: boolean;
   launching: boolean;
   onFavorite: () => void;
   onLaunch: () => void;
+  onCoverSaved?: () => Promise<void>;
+  onProfile: () => void;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
+  const [editingCover, setEditingCover] = useState(false);
+  const [coverUrl, setCoverUrl] = useState('');
+  const [coverError, setCoverError] = useState('');
   const steamId = game.platform === 'Steam' ? game.provider_game_id.external_id : undefined;
-  const art = steamId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/header.jpg` : undefined;
+  const art = game.metadata?.cover_art?.startsWith('https://') ? game.metadata.cover_art
+    : steamId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/header.jpg` : undefined;
+  const launchUnavailable = !game.is_installed || game.launch_action.kind === 'unsupported';
+  useEffect(() => { setImageFailed(false); }, [art]);
+  async function saveCover(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      setCoverError('');
+      await invoke('set_game_cover', { id: game.id, url: coverUrl });
+      setImageFailed(false);
+      setEditingCover(false);
+      await onCoverSaved?.();
+    } catch (e) { setCoverError(String(e)); }
+  }
   return (
     <article className="group overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900/80 transition hover:border-cyan-700/70">
       <div className="relative flex aspect-[16/8] items-center justify-center overflow-hidden bg-gradient-to-br from-slate-800 via-neutral-900 to-cyan-950">
@@ -45,19 +69,35 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch }: {
         </div>
         <button
           onClick={onLaunch}
-          disabled={launching || !tauriBridge.isDesktop || !game.is_installed}
-          title={!tauriBridge.isDesktop ? 'Launch is available in the desktop app' : undefined}
+          disabled={launching || !tauriBridge.isDesktop || launchUnavailable}
+          title={!tauriBridge.isDesktop
+            ? 'Launch is available in the desktop app'
+            : !game.is_installed
+              ? 'This game is not installed'
+              : game.launch_action.kind === 'unsupported' ? game.launch_action.reason : undefined}
           className="flex shrink-0 items-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-neutral-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Play className="h-4 w-4 fill-current" /> {launching ? 'Opening' : 'Play'}
+          {game.is_installed && <Play className="h-4 w-4 fill-current" />}
+          {launching ? 'Opening' : game.is_installed ? 'Play' : 'Not installed'}
         </button>
       </div>
+      <div className="px-4 pb-3"><button type="button" onClick={onProfile} className="text-xs text-cyan-300 underline">Game profile</button></div>
+      {tauriBridge.isDesktop && game.platform !== 'Steam' && <div className="px-4 pb-3">
+        <button type="button" onClick={() => setEditingCover(!editingCover)} className="text-xs text-neutral-400 underline">Edit cover</button>
+        {editingCover && <form onSubmit={saveCover} className="mt-2 space-y-2">
+          <input aria-label="HTTPS cover image URL" type="url" required value={coverUrl} onChange={e => setCoverUrl(e.target.value)}
+            placeholder="https://…" className="w-full rounded bg-neutral-950 p-2 text-sm" />
+          <button className="rounded border border-emerald-700 px-3 py-1 text-sm">Save cover</button>
+          {coverError && <p role="alert" className="text-xs text-rose-300">{coverError}</p>}
+        </form>}
+      </div>}
     </article>
   );
 }
 
 export const LibraryPage: React.FC = () => {
-  const { games, sessions, isLoading, libraryError, providerErrors, loadGames, refreshGames, launchCurrentGame, setFavorite } = useGameStore();
+  const { games, sessions, isLoading, libraryError, providerErrors, loadGames, refreshGames, launchCurrentGame, setFavorite, setSelectedGame, setActiveTab } = useGameStore();
+  function openProfile(game: Game) { setSelectedGame(game); setActiveTab('profiles'); }
   const [query, setQuery] = useState('');
   const [platform, setPlatform] = useState<Platform | 'All'>('All');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -76,8 +116,13 @@ export const LibraryPage: React.FC = () => {
     }
   }, []);
 
-  const visible = useMemo(() => filterGames(games, { platform, favoritesOnly, query, sort }),
-    [games, platform, favoritesOnly, query, sort]);
+  const unverifiedSteamEntries = games.filter(isUnverifiedSteamConfigEntry);
+  const visible = useMemo(() => filterGames(
+    games.filter(game => !isUnverifiedSteamConfigEntry(game)),
+    { platform, favoritesOnly, query, sort },
+  ), [games, platform, favoritesOnly, query, sort]);
+  const installedVisible = visible.filter(game => game.is_installed);
+  const notInstalledVisible = visible.filter(game => !game.is_installed);
 
   async function openHeroic() {
     setHeroicBusy(true);
@@ -157,6 +202,9 @@ export const LibraryPage: React.FC = () => {
       {!tauriBridge.isDesktop && <p className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">Browser preview · Game discovery, import, and launch use the desktop app.</p>}
       {libraryError && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm text-red-200">Library scan failed: {libraryError}</p>}
       {providerErrors.map(error => <p key={error.provider} role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">{error.provider} scan failed: {error.message}</p>)}
+      {unverifiedSteamEntries.length > 0 && <p role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">
+        Hidden {unverifiedSteamEntries.length} Steam app IDs from local settings because GCC cannot confirm their game titles or ownership.
+      </p>}
       {notice && (
         <div role="status" className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${notice.error ? 'border-red-800 bg-red-950/40 text-red-200' : 'border-emerald-800 bg-emerald-950/40 text-emerald-200'}`}>
           {notice.text}<button aria-label="Dismiss message" onClick={() => setNotice(null)}><X className="h-4 w-4" /></button>
@@ -197,16 +245,28 @@ export const LibraryPage: React.FC = () => {
           </select>
         </div>
       </section>
-      <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-        <h2 className="text-lg font-bold text-white">Installed library</h2>
-        <span className="text-sm text-neutral-400">{visible.length} {visible.length === 1 ? 'game' : 'games'}</span>
-      </div>
-      {isLoading && games.length === 0 ? <p className="text-neutral-400">Scanning installed games…</p> : visible.length ? (
+      {isLoading && games.length === 0 ? <p className="text-neutral-400">Scanning installed games…</p> : null}
+      {installedVisible.length > 0 && <section aria-label="Installed games" className="space-y-4">
+        <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+          <h2 className="text-lg font-bold text-white">Installed games</h2>
+          <span className="text-sm text-neutral-400">{installedVisible.length} {installedVisible.length === 1 ? 'game' : 'games'}</span>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {visible.map(game => <GameCard key={game.id} game={game} favorite={game.is_favorite}
+          {installedVisible.map(game => <GameCard key={game.id} game={game} favorite={game.is_favorite} onCoverSaved={loadGames} onProfile={() => openProfile(game)}
             launching={launching === game.id} onFavorite={() => void toggleFavorite(game)} onLaunch={() => void launch(game)} />)}
         </div>
-      ) : (
+      </section>}
+      {notInstalledVisible.length > 0 && <section aria-label="Not installed games" className="space-y-4">
+        <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+          <h2 className="text-lg font-bold text-white">Owned, not installed</h2>
+          <span className="text-sm text-neutral-400">{notInstalledVisible.length} {notInstalledVisible.length === 1 ? 'game' : 'games'}</span>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {notInstalledVisible.map(game => <GameCard key={game.id} game={game} favorite={game.is_favorite} onCoverSaved={loadGames} onProfile={() => openProfile(game)}
+            launching={launching === game.id} onFavorite={() => void toggleFavorite(game)} onLaunch={() => void launch(game)} />)}
+        </div>
+      </section>}
+      {!isLoading && visible.length === 0 && (
         <div className="rounded-2xl border border-dashed border-neutral-700 p-8 text-center">
           <Gamepad2 className="mx-auto mb-3 h-8 w-8 text-neutral-500" />
           <h3 className="font-semibold text-white">{games.length ? 'No matching games' : 'No installed games found'}</h3>

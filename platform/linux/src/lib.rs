@@ -1,6 +1,26 @@
 use gcc_core::Result;
 use std::fs;
 
+/// Identify Bazzite from its OS release metadata without changing the system image.
+pub fn is_bazzite_release(release: &str) -> bool {
+    release.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim() == "ID"
+                && value
+                    .trim()
+                    .trim_matches(['\'', '"'])
+                    .eq_ignore_ascii_case("bazzite")
+        })
+    })
+}
+
+pub fn is_bazzite() -> bool {
+    cfg!(target_os = "linux")
+        && fs::read_to_string("/etc/os-release")
+            .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
+            .is_ok_and(|release| is_bazzite_release(&release))
+}
+
 /// Enumerates process IDs and executable-like names without requiring procfs
 /// permissions beyond the caller's normal read access. Restricted processes
 /// are skipped; one inaccessible process does not fail the snapshot.
@@ -69,6 +89,12 @@ pub fn is_linux_gaming_environment() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_only_bazzite_id() {
+        assert!(is_bazzite_release("NAME=Linux\nID=\"bazzite\""));
+        assert!(!is_bazzite_release("ID=fedora\nID_LIKE=bazzite"));
+    }
 
     #[test]
     fn executable_name_handles_windows_and_unix_paths() {

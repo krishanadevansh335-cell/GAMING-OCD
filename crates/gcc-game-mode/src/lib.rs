@@ -95,6 +95,25 @@ impl GameModeController {
         config.save()
     }
 
+    /// Read-only status check. Stale journals never count as an active mode.
+    pub fn has_active_session() -> Result<bool> {
+        let _lock = SessionStartLock::acquire()?;
+        Ok(SessionJournal::read_existing()?.is_some_and(|journal| {
+            journal.state == SessionState::Running && Self::is_journal_live(&journal)
+        }))
+    }
+
+    /// End only the session owned by the caller, even if another session began meanwhile.
+    pub fn stop_owned_session(session_id: &str) -> Result<()> {
+        let _lock = SessionStartLock::acquire()?;
+        if let Some(journal) = SessionJournal::read_existing()? {
+            if journal.session_id == session_id {
+                Self::execute_recovery(&journal)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Cross-process conflict guard + canonical `IDLE -> PREPARING -> RUNNING` transition.
     pub fn start_unified_session(
         &mut self,
@@ -431,7 +450,7 @@ fn is_pid_matching_creation(pid: u32, expected_creation: Option<u64>) -> bool {
     }
     match (expected_creation, get_process_creation_time(pid)) {
         (Some(exp), Some(actual)) => exp == actual,
-        _ => true,
+        _ => false,
     }
 }
 

@@ -277,3 +277,23 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+html.hud-transparent, html.hud-transparent body, html.hud-transparent #root {
+  background: transparent !important;
+  min-height: 0 !important;
+  margin: 0;
+}
+.hud-panel {
+  box-sizing: border-box;
+  color: #e2fff2;
+  background: rgba(8, 17, 15, .88);
+  border: 1px solid #20865d;
+  border-radius: 10px;
+  font-family: system-ui, sans-serif;
+}
+.hud-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: .25em .75em;
+  margin: .4em 0;
+}
+.hud-grid b { color: #53e9a6; }

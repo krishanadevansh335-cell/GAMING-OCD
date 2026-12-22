@@ -14,6 +14,7 @@ export interface Game {
   launch_arguments: string[];
   legacy_ids: string[];
   banner_image?: string;
+  metadata?: { cover_art?: string | null; background_art?: string | null };
 }
 
 export interface LibraryScanResult {
@@ -28,6 +29,8 @@ export interface SystemStats {
   hostname: string;
   arch: string;
   active_game_mode: boolean;
+  bazzite?: boolean;
+  steam_gaming_mode?: boolean;
 }
 
 export type LaunchOutcome =

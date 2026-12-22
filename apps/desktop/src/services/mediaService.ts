@@ -5,6 +5,13 @@ export interface Metrics {
   ram_used_mb: number;
   ram_total_mb: number;
 }
+export interface GpuSample {
+  name: string;
+  utilization_percent: number | null;
+  temperature_celsius: number | null;
+  memory_used_mib: number | null;
+  memory_total_mib: number | null;
+}
 export interface PowerProfiles {
   available: { id: string; name: string }[];
   active: string | null;
@@ -12,6 +19,13 @@ export interface PowerProfiles {
 export interface ObsStatus {
   available: boolean;
   installation: string | null;
+}
+export interface ObsOverview {
+  connected: boolean;
+  recording_active: boolean;
+  streaming_active: boolean;
+  current_scene: string | null;
+  scenes: string[];
 }
 export interface MemReductStatus {
   available: boolean;
@@ -25,6 +39,7 @@ function desktopInvoke<T>(command: string, args?: Record<string, unknown>): Prom
 
 export const mediaService = {
   metrics: () => desktopInvoke<Metrics>('get_performance_metrics'),
+  gpuMetrics: () => desktopInvoke<GpuSample[]>('get_gpu_metrics'),
   reduceMemory: () => desktopInvoke<void>('reduce_app_memory'),
   memReductStatus: () => desktopInvoke<MemReductStatus>('get_mem_reduct_status'),
   runMemReduct: () => desktopInvoke<void>('run_mem_reduct'),
@@ -32,4 +47,14 @@ export const mediaService = {
   setPowerProfile: (id: string) => desktopInvoke<void>('set_power_profile', { id }),
   obsStatus: () => desktopInvoke<ObsStatus>('get_obs_status'),
   openObs: (mode: 'open' | 'stream' | 'record') => desktopInvoke<void>('open_obs', { mode }),
+  obsOverview: (port: number, password: string) => desktopInvoke<ObsOverview>('obs_overview', { port, password }),
+  obsSavePassword: (password: string) => desktopInvoke<void>('save_obs_password', { password }),
+  obsClearPassword: () => desktopInvoke<void>('clear_obs_password'),
+  obsHasPassword: () => desktopInvoke<boolean>('has_obs_password'),
+  obsControl: (
+    action: 'status' | 'stream_status' | 'start_record' | 'stop_record' | 'start_stream' | 'stop_stream' | 'list_scenes' | 'set_scene',
+    port: number,
+    password: string,
+    sceneName?: string,
+  ) => desktopInvoke<Record<string, unknown>>('obs_control', { action, port, password, sceneName }),
 };

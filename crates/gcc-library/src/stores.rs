@@ -25,6 +25,35 @@ fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key)?.as_str().filter(|s| !s.is_empty())
 }
 
+// Only accept remote HTTPS artwork from provider metadata.
+fn artwork(value: &Value) -> Option<String> {
+    [
+        "VaultThumbnailUrl",
+        "art_cover",
+        "artCover",
+        "image",
+        "imageUrl",
+    ]
+    .into_iter()
+    .filter_map(|key| field(value, key))
+    .chain(
+        value
+            .get("keyImages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|image| {
+                matches!(
+                    field(image, "type"),
+                    Some("DieselGameBoxWide" | "OfferImageWide" | "Thumbnail")
+                )
+            })
+            .filter_map(|image| field(image, "url")),
+    )
+    .find(|url| url.starts_with("https://"))
+    .map(str::to_owned)
+}
+
 fn uri_component(value: &str) -> String {
     value
         .bytes()
@@ -104,7 +133,7 @@ fn epic_manifest(value: &Value) -> Option<GameEntry> {
         (Some(namespace), Some(catalog)) => format!("{namespace}:{catalog}:{app}"),
         _ => app.to_owned(),
     };
-    Some(entry(
+    let mut game = entry(
         ProviderId::Epic,
         app.to_owned(),
         title.to_owned(),
@@ -115,7 +144,9 @@ fn epic_manifest(value: &Value) -> Option<GameEntry> {
             uri_component(&launch_id)
         ),
         "Epic",
-    ))
+    );
+    game.metadata.cover_art = artwork(value);
+    Some(game)
 }
 
 impl GameProvider for EpicScanner {
@@ -140,22 +171,45 @@ impl GameProvider for EpicScanner {
             let manifests =
                 PathBuf::from(program_data).join("Epic/EpicGamesLauncher/Data/Manifests");
             let mut games = Vec::new();
+            let mut errors = Vec::new();
             let files = match fs::read_dir(manifests) {
                 Ok(files) => files,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(games),
                 Err(error) => return Err(error.into()),
             };
             for file in files {
-                let path = file?.path();
+                let path = match file {
+                    Ok(file) => file.path(),
+                    Err(error) => {
+                        errors.push(error.to_string());
+                        continue;
+                    }
+                };
                 if path
                     .extension()
                     .and_then(|s| s.to_str())
                     .is_some_and(|s| s.eq_ignore_ascii_case("item"))
                 {
-                    if let Some(game) = read_json(&path)?.as_ref().and_then(epic_manifest) {
-                        games.push(game);
+                    match read_json(&path) {
+                        Ok(Some(value)) => {
+                            if let Some(game) = epic_manifest(&value) {
+                                games.push(game);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => errors.push(format!("{}: {error}", path.display())),
                     }
                 }
+            }
+            if !errors.is_empty() {
+                let message = format!(
+                    "Epic manifest scan encountered errors: {}",
+                    errors.join("; ")
+                );
+                if games.is_empty() {
+                    return Err(gcc_core::GccError::LibraryScan(message));
+                }
+                eprintln!("{message}");
             }
             Ok(games)
         }
@@ -273,7 +327,10 @@ impl GameProvider for HeroicScanner {
                                 is_favorite: false,
                                 is_installed: false,
                                 legacy_ids: vec![],
-                                metadata: GameMetadata::default(),
+                                metadata: GameMetadata {
+                                    cover_art: artwork(item),
+                                    ..Default::default()
+                                },
                             });
                         }
                     }
@@ -286,6 +343,8 @@ impl GameProvider for HeroicScanner {
     fn discover_installed(&self) -> Result<Vec<GameEntry>> {
         let mut games = Vec::new();
         for root in heroic_config_roots() {
+            let epic_library =
+                read_json(&root.join("store_cache/legendary_library.json"))?.unwrap_or(Value::Null);
             if let Some(installed) =
                 read_json(&root.join("legendaryConfig/legendary/installed.json"))?
             {
@@ -295,7 +354,7 @@ impl GameProvider for HeroicScanner {
                             continue;
                         }
                         if let Some(directory) = field(info, "install_path") {
-                            if let Some(game) = heroic_entry(
+                            if let Some(mut game) = heroic_entry(
                                 ProviderId::Heroic,
                                 format!("epic:{app}"),
                                 app,
@@ -304,6 +363,17 @@ impl GameProvider for HeroicScanner {
                                 "legendary",
                                 PlatformId::Epic,
                             ) {
+                                game.metadata.cover_art = artwork(info).or_else(|| {
+                                    epic_library
+                                        .get("library")
+                                        .and_then(Value::as_array)
+                                        .and_then(|items| {
+                                            items
+                                                .iter()
+                                                .find(|item| field(item, "app_name") == Some(app))
+                                        })
+                                        .and_then(artwork)
+                                });
                                 games.push(game);
                             }
                         }
@@ -334,7 +404,7 @@ impl GameProvider for HeroicScanner {
                             .and_then(|item| field(item, "title"))
                             .or_else(|| field(info, "title"))
                             .unwrap_or(app);
-                        if let Some(game) = heroic_entry(
+                        if let Some(mut game) = heroic_entry(
                             ProviderId::Heroic,
                             format!("gog:{app}"),
                             app,
@@ -343,6 +413,17 @@ impl GameProvider for HeroicScanner {
                             "gog",
                             PlatformId::Gog,
                         ) {
+                            game.metadata.cover_art = artwork(info).or_else(|| {
+                                titles
+                                    .get("games")
+                                    .and_then(Value::as_array)
+                                    .and_then(|items| {
+                                        items
+                                            .iter()
+                                            .find(|item| field(item, "app_name") == Some(app))
+                                    })
+                                    .and_then(artwork)
+                            });
                             games.push(game);
                         }
                     }
@@ -357,6 +438,17 @@ impl GameProvider for HeroicScanner {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn artwork_uses_https_provider_images_only() {
+        assert_eq!(
+            artwork(&json!({"art_cover": "https://images.example/game.jpg"})).as_deref(),
+            Some("https://images.example/game.jpg")
+        );
+        assert!(artwork(&json!({"VaultThumbnailUrl": "file:///private/image.jpg"})).is_none());
+        assert_eq!(artwork(&json!({"keyImages": [{"type": "DieselGameBoxWide", "url": "https://images.example/wide.jpg"}]})).as_deref(),
+            Some("https://images.example/wide.jpg"));
+    }
 
     #[test]
     fn epic_skips_incomplete_and_missing_installations() {

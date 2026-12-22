@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Circle, MonitorUp, Square, Video } from 'lucide-react';
 import { useRecordingStore } from '../../stores/useRecordingStore';
 import { useRoomStore } from '../../stores/useRoomStore';
+import { mediaService, ObsOverview } from '../../services/mediaService';
 
 function SharedVideo({ stream, name }: { stream: MediaStream; name: string }) {
   return (
@@ -18,6 +19,95 @@ export const StreamingPage: React.FC = () => {
   const room = useRoomStore();
   const [quality, setQuality] = useState<'balanced' | 'high' | 'ultra'>('high');
   const [microphone, setMicrophone] = useState(true);
+  const [obsPort, setObsPort] = useState('4455');
+  const [obsPassword, setObsPassword] = useState('');
+  const [obsHasSavedPassword, setObsHasSavedPassword] = useState(false);
+  const [obsOverview, setObsOverview] = useState<ObsOverview | null>(null);
+  const [selectedScene, setSelectedScene] = useState('');
+  const [obsMessage, setObsMessage] = useState('');
+  const [obsBusy, setObsBusy] = useState(false);
+
+  useEffect(() => {
+    mediaService.obsHasPassword().then(setObsHasSavedPassword).catch(() => {});
+  }, []);
+
+  function parsedObsPort(): number | null {
+    const port = Number(obsPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setObsMessage('Enter a valid port (1–65535).');
+      return null;
+    }
+    return port;
+  }
+
+  async function refreshObs() {
+    const port = parsedObsPort();
+    if (port == null) return;
+    setObsBusy(true);
+    try {
+      const overview = await mediaService.obsOverview(port, obsPassword);
+      setObsOverview(overview);
+      setSelectedScene(overview.current_scene ?? overview.scenes[0] ?? '');
+      setObsMessage(
+        `Connected · Recording ${overview.recording_active ? 'active' : 'inactive'} · Streaming ${overview.streaming_active ? 'active' : 'inactive'}`
+      );
+    } catch (error) {
+      setObsOverview(null);
+      setObsMessage(String(error));
+    } finally {
+      setObsBusy(false);
+    }
+  }
+
+  async function controlObs(action: Parameters<typeof mediaService.obsControl>[0], sceneName?: string) {
+    const port = parsedObsPort();
+    if (port == null) return;
+    setObsBusy(true);
+    try {
+      const result = await mediaService.obsControl(action, port, obsPassword, sceneName);
+      if (action === 'status' || action === 'stream_status') {
+        setObsMessage(`OBS ${action === 'status' ? 'recording' : 'streaming'} ${result.outputActive ? 'active' : 'inactive'}`);
+      } else if (action === 'set_scene' && sceneName) {
+        setObsMessage(`Switched OBS scene to "${sceneName}".`);
+        setObsOverview(prev => prev ? { ...prev, current_scene: sceneName } : prev);
+      } else {
+        setObsMessage('OBS accepted the command.');
+        void refreshObs();
+      }
+    } catch (error) {
+      setObsMessage(String(error));
+    } finally {
+      setObsBusy(false);
+    }
+  }
+
+  async function saveObsPassword() {
+    if (!obsPassword) { setObsMessage('Enter a password before saving.'); return; }
+    setObsBusy(true);
+    try {
+      await mediaService.obsSavePassword(obsPassword);
+      setObsPassword('');
+      setObsHasSavedPassword(true);
+      setObsMessage('OBS password saved in OS credential storage.');
+    } catch (error) {
+      setObsMessage(String(error));
+    } finally {
+      setObsBusy(false);
+    }
+  }
+
+  async function clearObsPassword() {
+    setObsBusy(true);
+    try {
+      await mediaService.obsClearPassword();
+      setObsHasSavedPassword(false);
+      setObsMessage('Saved OBS password removed from OS credential storage.');
+    } catch (error) {
+      setObsMessage(String(error));
+    } finally {
+      setObsBusy(false);
+    }
+  }
   return (
     <div className="gcc-content-page gcc-streaming-page">
       <header className="gcc-page-header">
@@ -57,6 +147,43 @@ export const StreamingPage: React.FC = () => {
         {room.people.filter(person => person.stream).map(person => <SharedVideo key={person.id} stream={person.stream!} name={person.name} />)}
       </section>
       </div>
+      <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-bold text-white">OBS Studio control (obs-websocket v5)</h3>
+          <span className={`rounded-full border px-2.5 py-0.5 text-xs ${obsOverview?.connected ? 'border-emerald-800 bg-emerald-950/40 text-emerald-300' : 'border-neutral-700 bg-neutral-900 text-neutral-400'}`}>
+            {obsOverview?.connected ? 'Connected (127.0.0.1)' : 'Disconnected'}
+          </span>
+        </div>
+        <p className="text-sm text-neutral-400">
+          Connects locally to <code className="text-cyan-400">127.0.0.1</code>. Enable Tools → WebSocket Server Settings in OBS. Passwords are stored only in OS credential storage when saved and are never logged.
+        </p>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-sm text-neutral-300">Port<input value={obsPort} onChange={e => setObsPort(e.target.value)} className="mt-1 block w-24 rounded bg-neutral-950 p-2" /></label>
+          <label className="text-sm text-neutral-300">
+            WebSocket password{obsHasSavedPassword ? ' (saved in keychain)' : ''}
+            <input type="password" autoComplete="off" placeholder={obsHasSavedPassword ? 'Using saved password' : ''} value={obsPassword} onChange={e => setObsPassword(e.target.value)} className="mt-1 block rounded bg-neutral-950 p-2" />
+          </label>
+          <button disabled={obsBusy} onClick={() => void refreshObs()} className="rounded-lg bg-cyan-400 px-3 py-2 text-sm font-bold text-neutral-950 disabled:opacity-40">Connect / refresh</button>
+          <button disabled={obsBusy || !obsPassword} onClick={() => void saveObsPassword()} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm text-neutral-200 disabled:opacity-40">Save password</button>
+          {obsHasSavedPassword && <button disabled={obsBusy} onClick={() => void clearObsPassword()} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm text-neutral-300 disabled:opacity-40">Clear saved</button>}
+        </div>
+        {obsOverview && obsOverview.scenes.length > 0 && (
+          <div className="flex flex-wrap items-end gap-2 border-t border-neutral-800 pt-3">
+            <label className="text-sm text-neutral-300">
+              Active scene ({obsOverview.current_scene ?? '—'})
+              <select value={selectedScene} onChange={e => setSelectedScene(e.target.value)} className="mt-1 block rounded bg-neutral-950 p-2">
+                {obsOverview.scenes.map(scene => <option key={scene} value={scene}>{scene}</option>)}
+              </select>
+            </label>
+            <button disabled={obsBusy || !selectedScene} onClick={() => void controlObs('set_scene', selectedScene)} className="rounded-lg border border-cyan-700 px-3 py-2 text-sm text-cyan-300 disabled:opacity-40">Switch scene</button>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {([['status', 'Record status'], ['stream_status', 'Stream status'], ['start_record', 'Start recording'], ['stop_record', 'Stop recording'], ['start_stream', 'Start stream'], ['stop_stream', 'Stop stream']] as const).map(([action, label]) =>
+            <button key={action} disabled={obsBusy} onClick={() => void controlObs(action)} className="rounded-lg border border-cyan-700 px-3 py-2 text-sm text-cyan-300 disabled:opacity-40">{label}</button>)}
+        </div>
+        {obsMessage && <p role="status" className="text-sm text-neutral-300">{obsMessage}</p>}
+      </section>
     </div>
   );
 };

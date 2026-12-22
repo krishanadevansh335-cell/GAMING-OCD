@@ -11,7 +11,7 @@ export function HomePage() {
   const connected = useRoomStore(s => s.connected);
   const recording = useRecordingStore(s => s.recording);
   const [launchMessage, setLaunchMessage] = useState('');
-  const featured = games[0];
+  const featured = games.find(game => game.is_installed && game.launch_action.kind !== 'unsupported');
 
   async function launch() {
     if (!featured) return;

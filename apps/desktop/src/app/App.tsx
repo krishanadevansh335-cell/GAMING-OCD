@@ -15,9 +15,14 @@ import { AccountGate } from '../components/communication/AccountGate';
 import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { CommunicationPage } from '../pages/Communication/CommunicationPage';
+import { GamingSessionPage } from '../pages/Session/GamingSessionPage';
+import { GameProfilesPage } from '../pages/Profiles/GameProfilesPage';
+import { HudVoiceBridge } from '../components/communication/HudVoiceBridge';
+import { finishSessionPreset } from '../services/sessionPreset';
 
 export const App: React.FC = () => {
   const [accountGateOpen, setAccountGateOpen] = useState(false);
+  const [backupNotice, setBackupNotice] = useState('');
   const { activeTab, loadGames } = useGameStore();
   const account = useCommunicationStore(s => s.profile);
   const restoreAccount = useCommunicationStore(s => s.restore);
@@ -40,11 +45,24 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listen<{ ok: boolean; error?: string }>('save-auto-backup-result', event => {
+      setBackupNotice(event.payload.ok ? 'Automatic save backup completed.' : `Automatic save backup failed: ${event.payload.error ?? 'Unknown error'}`);
+    }).then(fn => { if (disposed) fn(); else stop = fn; }).catch(() => {});
+    return () => { disposed = true; stop?.(); };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
     let disposed = false;
     void listen<LaunchOutcome>('game-launch-lifecycle', event => {
       const store = useGameStore.getState();
       store.updateLaunchLifecycle(event.payload);
+      if (event.payload.status === 'exited' || event.payload.status === 'failed') {
+        void finishSessionPreset(event.payload.game_id);
+      }
       if (event.payload.status === 'exited') void store.loadSessions();
     }).then(dispose => {
       if (disposed) dispose();
@@ -60,6 +78,10 @@ export const App: React.FC = () => {
     switch (activeTab) {
       case 'home':
         return <HomePage />;
+      case 'session':
+        return <GamingSessionPage />;
+      case 'profiles':
+        return <GameProfilesPage />;
       case 'library':
         return <LibraryPage />;
       case 'compatibility':
@@ -80,7 +102,11 @@ export const App: React.FC = () => {
   };
 
   return <>
+    <HudVoiceBridge />
     <Shell onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+      {backupNotice && <div role="status" className="mb-3 rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">
+        {backupNotice} <button className="ml-2 underline" onClick={() => setBackupNotice('')}>Dismiss</button>
+      </div>}
       {renderActiveTab()}
     </Shell>
     {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
