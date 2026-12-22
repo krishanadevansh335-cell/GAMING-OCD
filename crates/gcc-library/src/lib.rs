@@ -98,7 +98,8 @@ impl GameProvider for SteamScanner {
                 if let Ok(content) = fs::read_to_string(&localconfig) {
                     for app_id in Self::parse_localconfig_apps(&content) {
                         if app_id != "228980" && seen.insert(app_id.clone()) {
-                            let provider_game_id = ProviderGameId::new(ProviderId::Steam, app_id.clone());
+                            let provider_game_id =
+                                ProviderGameId::new(ProviderId::Steam, app_id.clone());
                             games.push(GameEntry {
                                 id: GameId::for_provider_game(&provider_game_id),
                                 provider_game_id,
@@ -298,7 +299,8 @@ impl SteamScanner {
                 }
                 continue;
             }
-            if depth == 1 && trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() > 2 {
+            if depth == 1 && trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() > 2
+            {
                 let key = &trimmed[1..trimmed.len() - 1];
                 if key.chars().all(|c| c.is_ascii_digit()) {
                     app_ids.push(key.to_string());
