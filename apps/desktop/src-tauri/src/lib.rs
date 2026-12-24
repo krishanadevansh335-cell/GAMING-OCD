@@ -4,8 +4,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            commands::artwork::get_cached_artwork,
             commands::system::get_system_summary,
             commands::games::list_games,
+            commands::games::list_game_collections,
+            commands::games::save_game_collection,
+            commands::games::delete_game_collection,
+            commands::games::refresh_steam_metadata,
             commands::games::initialize_library,
             commands::games::refresh_library,
             commands::games::get_game_sessions,
@@ -14,19 +19,61 @@ pub fn run() {
             commands::games::open_epic_launcher,
             commands::games::launch_game_by_id,
             commands::games::set_game_favorite,
+            commands::games::set_game_cover,
+            commands::profiles::get_game_profile,
+            commands::profiles::get_game_benchmarks,
+            commands::profiles::save_game_profile,
             commands::games::migrate_legacy_favorites,
             commands::games::import_manual_game,
             commands::games::choose_game_executable,
             commands::games::get_gamemode_config,
             commands::games::update_gamemode_config,
             commands::performance::get_performance_metrics,
+            commands::performance::get_gpu_metrics,
+            commands::frames::get_frame_capture_status,
+            commands::frames::get_frame_stats,
+            commands::hud::toggle_performance_hud,
+            commands::hud::is_performance_hud_open,
+            commands::hud::get_hud_status,
+            commands::hud::update_hud_config,
+            commands::hud::set_hud_click_through,
+            commands::hud::sync_hud_voice_state,
+            commands::hud::get_hud_voice_state,
+            commands::hud::send_hud_voice_action,
+            commands::saves::get_save_manager_state,
+            commands::saves::register_save_folder,
+            commands::saves::remove_save_folder,
+            commands::saves::create_save_backup,
+            commands::saves::auto_backup_on_game_exit,
+            commands::saves::restore_save_backup,
+            commands::saves::delete_save_backup,
+            commands::frames::list_frame_targets,
+            commands::frames::attach_frame_capture,
+            commands::frames::stop_manual_frame_capture,
+            commands::frames::get_benchmark_history,
             commands::performance::get_power_profiles,
+            commands::presets::get_game_mode_presets_state,
+            commands::presets::preview_game_mode_preset,
+            commands::presets::apply_game_mode_preset,
+            commands::presets::restore_game_mode_preset,
+            commands::presets::save_custom_game_mode_preset,
+            commands::presets::reset_game_mode_presets,
+            commands::performance::get_default_keep_running,
+            commands::compatibility::get_game_compatibility,
+            commands::compatibility::refresh_game_compatibility,
             commands::performance::set_power_profile,
             commands::performance::reduce_app_memory,
             commands::performance::get_mem_reduct_status,
             commands::performance::run_mem_reduct,
             commands::streaming::get_obs_status,
             commands::streaming::open_obs,
+            commands::streaming::obs_overview,
+            commands::streaming::get_obs_connection,
+            commands::streaming::save_obs_connection,
+            commands::streaming::save_obs_password,
+            commands::streaming::clear_obs_password,
+            commands::streaming::has_obs_password,
+            commands::streaming::obs_control,
             commands::rooms::host_room,
             commands::rooms::suggested_room_address,
             commands::rooms::room_exchange,
@@ -52,6 +99,16 @@ pub fn run() {
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running GAMING-OCD desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building GAMING-OCD desktop application")
+        .run(|_app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                commands::hud::cleanup_hud();
+                commands::frames::stop_active_capture();
+                commands::recording::flush_all_recordings();
+                if let Err(error) = commands::presets::restore_active_preset_if_any() {
+                    eprintln!("GCC could not restore Game Mode preset on exit: {error}");
+                }
+            }
+        });
 }

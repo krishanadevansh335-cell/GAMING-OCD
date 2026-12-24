@@ -192,12 +192,29 @@ pub async fn host_room(name: String) -> Result<Value, String> {
     exchange(RoomRequest::Create { name })
 }
 
-#[tauri::command]
-pub async fn room_exchange(endpoint: String, request: RoomRequest) -> Result<Value, String> {
-    let base = reqwest::Url::parse(&endpoint).map_err(|_| "Invalid relay address.")?;
-    if !matches!(base.scheme(), "http" | "https") {
+fn validate_relay_url(endpoint: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(endpoint).map_err(|_| "Invalid relay address.")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.host_str().is_none()
+    {
         return Err("Invalid relay address.".into());
     }
+    if let Some(host) = url.host_str() {
+        if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+            if ip.is_link_local() || ip.is_unspecified() {
+                return Err("Relay address cannot target link-local or unspecified IPs.".into());
+            }
+        }
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+pub async fn room_exchange(endpoint: String, request: RoomRequest) -> Result<Value, String> {
+    let base = validate_relay_url(&endpoint)?;
     let url = base
         .join("/exchange")
         .map_err(|_| "Invalid relay address.")?;
@@ -221,9 +238,9 @@ pub async fn room_exchange(endpoint: String, request: RoomRequest) -> Result<Val
 
 #[tauri::command]
 pub fn make_room_invite(endpoint: String, room: String) -> Result<Value, String> {
-    let url = reqwest::Url::parse(&endpoint).map_err(|_| "Invalid relay address.")?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err("Invalid relay address.".into());
+    let _url = validate_relay_url(&endpoint)?;
+    if Uuid::parse_str(&room).is_err() {
+        return Err("Invalid room ID.".into());
     }
     let code = format!("GOC1.{}.{}", URL_SAFE_NO_PAD.encode(endpoint), room);
     let qr = QrCode::new(code.as_bytes())
@@ -246,8 +263,8 @@ pub fn decode_room_invite(code: String) -> Result<Value, String> {
             .map_err(|_| "Invalid room code.")?,
     )
     .map_err(|_| "Invalid room code.")?;
-    let url = reqwest::Url::parse(&endpoint).map_err(|_| "Invalid relay address.")?;
-    if !matches!(url.scheme(), "http" | "https") || Uuid::parse_str(parts[2]).is_err() {
+    let _url = validate_relay_url(&endpoint)?;
+    if Uuid::parse_str(parts[2]).is_err() {
         return Err("Invalid room code.".into());
     }
     Ok(json!({"endpoint":endpoint,"room":parts[2]}))
@@ -338,5 +355,16 @@ mod tests {
             peer: host_id,
         })
         .unwrap();
+    }
+
+    #[test]
+    fn relay_url_blocks_metadata_credentials_and_bad_room_ids() {
+        assert!(validate_relay_url("http://127.0.0.1:47831").is_ok());
+        assert!(validate_relay_url("http://192.168.1.25:47831").is_ok());
+        assert!(validate_relay_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_relay_url("http://0.0.0.0:47831").is_err());
+        assert!(validate_relay_url("http://user:pass@127.0.0.1:47831").is_err());
+        assert!(validate_relay_url("ftp://127.0.0.1:47831").is_err());
+        assert!(make_room_invite("http://127.0.0.1:47831".into(), "not-a-uuid".into()).is_err());
     }
 }

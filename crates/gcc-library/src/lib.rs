@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod metadata;
 mod stores;
 pub use stores::{EpicScanner, HeroicScanner};
 
@@ -13,6 +14,10 @@ pub trait GameProvider: Send + Sync {
     fn id(&self) -> ProviderId;
     fn capabilities(&self) -> ProviderCapabilities;
     fn discover_installed(&self) -> Result<Vec<GameEntry>>;
+
+    fn discover_owned(&self) -> Result<Vec<GameEntry>> {
+        Ok(vec![])
+    }
 
     fn validate_installation(&self, game: &GameEntry) -> Result<bool> {
         Ok(game
@@ -36,6 +41,7 @@ impl GameProvider for SteamScanner {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             discover_installed: true,
+            discover_owned: true,
             launch: true,
             ..ProviderCapabilities::default()
         }
@@ -73,6 +79,54 @@ impl GameProvider for SteamScanner {
         }
 
         games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        Ok(games)
+    }
+
+    fn discover_owned(&self) -> Result<Vec<GameEntry>> {
+        let Some(steam_root) = Self::find_steam_root() else {
+            return Ok(vec![]);
+        };
+        let userdata = steam_root.join("userdata");
+        if !userdata.is_dir() {
+            return Ok(vec![]);
+        }
+
+        let mut games = Vec::new();
+        let mut seen = HashSet::new();
+        if let Ok(users) = fs::read_dir(&userdata) {
+            for user in users.flatten() {
+                let localconfig = user.path().join("config").join("localconfig.vdf");
+                if let Ok(content) = fs::read_to_string(&localconfig) {
+                    for app_id in Self::parse_localconfig_apps(&content) {
+                        if app_id != "228980" && seen.insert(app_id.clone()) {
+                            let provider_game_id =
+                                ProviderGameId::new(ProviderId::Steam, app_id.clone());
+                            games.push(GameEntry {
+                                id: GameId::for_provider_game(&provider_game_id),
+                                provider_game_id,
+                                title: format!("Steam App {}", app_id),
+                                platform: PlatformId::Steam,
+                                launcher: Some("steam".into()),
+                                launch_action: LaunchAction::Unsupported {
+                                    reason: "Owned in Steam but not installed".into(),
+                                },
+                                install_directory: None,
+                                launch_arguments: vec![],
+                                target: if cfg!(target_os = "windows") {
+                                    ExecutionTarget::NativeWindows
+                                } else {
+                                    ExecutionTarget::NativeLinux
+                                },
+                                is_favorite: false,
+                                is_installed: false,
+                                legacy_ids: vec![],
+                                metadata: GameMetadata::default(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
         Ok(games)
     }
 }
@@ -219,6 +273,42 @@ impl SteamScanner {
             }
         }
         None
+    }
+
+    fn parse_localconfig_apps(content: &str) -> Vec<String> {
+        let mut app_ids = Vec::new();
+        let mut in_apps = false;
+        let mut depth: i32 = 0;
+
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if !in_apps {
+                if trimmed.eq_ignore_ascii_case("\"apps\"") {
+                    in_apps = true;
+                    depth = 0;
+                }
+                continue;
+            }
+            if trimmed == "{" {
+                depth += 1;
+                continue;
+            }
+            if trimmed == "}" {
+                depth -= 1;
+                if depth <= 0 {
+                    break;
+                }
+                continue;
+            }
+            if depth == 1 && trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() > 2
+            {
+                let key = &trimmed[1..trimmed.len() - 1];
+                if key.chars().all(|c| c.is_ascii_digit()) {
+                    app_ids.push(key.to_string());
+                }
+            }
+        }
+        app_ids
     }
 
     fn parse_library_folders_vdf(content: &str) -> Vec<PathBuf> {
@@ -444,7 +534,13 @@ impl GameProvider for ManualProvider {
 pub fn scan_installed_games() -> LibraryScanResult {
     let providers: [&dyn GameProvider; 4] =
         [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
-    scan_providers(&providers)
+    scan_providers(&providers, false)
+}
+
+pub fn scan_all_games() -> LibraryScanResult {
+    let providers: [&dyn GameProvider; 4] =
+        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    scan_providers(&providers, true)
 }
 
 pub fn provider_capabilities() -> Vec<ProviderReport> {
@@ -459,7 +555,7 @@ pub fn provider_capabilities() -> Vec<ProviderReport> {
         .collect()
 }
 
-fn scan_providers(providers: &[&dyn GameProvider]) -> LibraryScanResult {
+fn scan_providers(providers: &[&dyn GameProvider], include_owned: bool) -> LibraryScanResult {
     let mut games = Vec::new();
     let mut errors = Vec::new();
     let mut scanned_providers = Vec::new();
@@ -531,6 +627,21 @@ fn scan_providers(providers: &[&dyn GameProvider]) -> LibraryScanResult {
                 message: error.to_string(),
             }),
         }
+
+        if include_owned {
+            if let Ok(owned) = provider.discover_owned() {
+                for mut game in owned {
+                    let identity = (
+                        game.provider_game_id.provider,
+                        game.provider_game_id.external_id.clone(),
+                    );
+                    if identities.insert(identity) {
+                        game.is_installed = false;
+                        games.push(game);
+                    }
+                }
+            }
+        }
     }
     games.sort_by_cached_key(|game| game.title.to_lowercase());
     LibraryScanResult {
@@ -569,7 +680,11 @@ fn collect_exes(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<String
                             || lower.contains("vcredist")
                             || lower.contains("dxsetup")
                             || lower.contains("dotnet")
-                            || lower.contains("install");
+                            || lower.contains("install")
+                            || lower.contains("anticheat")
+                            || lower.contains("anti_cheat")
+                            || lower.contains("gameservicelauncher")
+                            || lower.contains("battleye");
                         if !skip && !out.iter().any(|x| x.eq_ignore_ascii_case(fname)) {
                             out.push(fname.to_string());
                         }
@@ -660,7 +775,7 @@ mod provider_tests {
     #[test]
     fn one_provider_failure_keeps_other_games_and_reports_the_error() {
         let providers: [&dyn GameProvider; 2] = [&GoodProvider, &BrokenProvider];
-        let result = scan_providers(&providers);
+        let result = scan_providers(&providers, false);
         assert_eq!(result.games.len(), 1);
         assert_eq!(result.provider_errors.len(), 1);
         assert_eq!(result.provider_errors[0].provider, ProviderId::Epic);
@@ -671,7 +786,7 @@ mod provider_tests {
     #[test]
     fn duplicate_provider_identity_is_not_merged_by_title() {
         let providers: [&dyn GameProvider; 2] = [&GoodProvider, &DuplicateSteamProvider];
-        let result = scan_providers(&providers);
+        let result = scan_providers(&providers, false);
         assert_eq!(result.games.len(), 1);
         assert_eq!(result.games[0].title, "Example");
     }

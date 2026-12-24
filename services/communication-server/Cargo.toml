@@ -7,10 +7,13 @@ license.workspace = true
 [dependencies]
 argon2 = "0.5"
 axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 gcc-communication = { path = "../../crates/gcc-communication" }
+hmac = "0.12"
 rand = "0.8"
+reqwest = { version = "0.13", features = ["json", "rustls", "form", "query"] }
 serde_json = { workspace = true }
 serde = { workspace = true }
 sha2 = "0.10"

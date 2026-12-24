@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { readAudioPreferences } from '../services/audioPreferences';
 
 interface RecordingState {
   recording: boolean;
@@ -37,7 +38,8 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       streams.push(display);
       let mic: MediaStream | undefined;
       if (microphone) {
-        mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const input = readAudioPreferences().input;
+        mic = await navigator.mediaDevices.getUserMedia({ audio: input ? { deviceId: { exact: input } } : true });
         streams.push(mic);
       }
       const audioTracks = [...display.getAudioTracks(), ...(mic?.getAudioTracks() ?? [])];

@@ -69,6 +69,83 @@ pub struct PerformanceMetrics {
 
 static PREVIOUS_CPU: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
+#[derive(Serialize)]
+pub struct GpuSample {
+    name: String,
+    utilization_percent: Option<f64>,
+    temperature_celsius: Option<f64>,
+    memory_used_mib: Option<u64>,
+    memory_total_mib: Option<u64>,
+}
+
+fn parse_gpu_samples(output: &str) -> Vec<GpuSample> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split(',').map(str::trim).collect();
+            if fields.len() != 5 || fields[0].is_empty() {
+                return None;
+            }
+            let percent = fields[1]
+                .parse::<f64>()
+                .ok()
+                .filter(|v| (0.0..=100.0).contains(v));
+            let temperature = fields[2].parse::<f64>().ok().filter(|v| v.is_finite());
+            Some(GpuSample {
+                name: fields[0].to_owned(),
+                utilization_percent: percent,
+                temperature_celsius: temperature,
+                memory_used_mib: fields[3].parse().ok(),
+                memory_total_mib: fields[4].parse().ok(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::parse_gpu_samples;
+
+    #[test]
+    fn parses_multiple_gpus_and_preserves_unavailable_values() {
+        let samples =
+            parse_gpu_samples("GPU A, 42, 65, 1024, 8192\nGPU B, N/A, N/A, N/A, 4096\ninvalid");
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].utilization_percent, Some(42.0));
+        assert_eq!(samples[1].temperature_celsius, None);
+        assert_eq!(samples[1].memory_total_mib, Some(4096));
+        assert_eq!(
+            parse_gpu_samples("GPU, 101, NaN, 0, 1")[0].utilization_percent,
+            None
+        );
+    }
+}
+
+/// Read-only NVIDIA telemetry. Other vendors may not provide nvidia-smi.
+#[tauri::command]
+pub async fn get_gpu_metrics() -> Result<Vec<GpuSample>, String> {
+    let mut command = tokio::process::Command::new("nvidia-smi");
+    command.args([
+        "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total",
+        "--format=csv,noheader,nounits",
+    ]);
+    command.kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    let output = tokio::time::timeout(std::time::Duration::from_secs(4), command.output())
+        .await
+        .map_err(|_| "GPU telemetry timed out.".to_owned())?
+        .map_err(|_| "NVIDIA telemetry is unavailable on this device.".to_owned())?;
+    if !output.status.success() {
+        return Err("NVIDIA telemetry could not be read.".into());
+    }
+    let samples = parse_gpu_samples(&String::from_utf8_lossy(&output.stdout));
+    if samples.is_empty() {
+        return Err("No GPU telemetry was reported.".into());
+    }
+    Ok(samples)
+}
+
 /// Release reclaimable pages belonging to this application only.
 #[tauri::command]
 pub fn reduce_app_memory() -> Result<(), String> {
@@ -256,12 +333,17 @@ fn scheme_id(line: &str) -> Option<&str> {
 }
 
 #[tauri::command]
+pub fn get_default_keep_running() -> Vec<String> {
+    platform_windows::GameModeConfig::default().keep_running
+}
+
+#[tauri::command]
 pub fn get_power_profiles() -> Result<PowerProfiles, String> {
     #[cfg(target_os = "windows")]
     {
         let output = command_output("powercfg", &["/list"])?;
         let mut available = Vec::new();
-        let mut active = None;
+        let mut active = platform_windows::get_active_power_scheme().ok();
         for line in output.lines() {
             if let Some(id) = scheme_id(line) {
                 let name = line
@@ -269,7 +351,7 @@ pub fn get_power_profiles() -> Result<PowerProfiles, String> {
                     .and_then(|(_, s)| s.rsplit_once(')'))
                     .map(|(name, _)| name.to_owned())
                     .unwrap_or_else(|| id.to_owned());
-                if line.contains('*') {
+                if active.is_none() && line.contains('*') {
                     active = Some(id.to_owned());
                 }
                 available.push(PowerProfile {

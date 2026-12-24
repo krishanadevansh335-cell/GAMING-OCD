@@ -7,12 +7,68 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 use std::path::Path;
 
-const CURRENT_SCHEMA_VERSION: i64 = 3;
+const CURRENT_SCHEMA_VERSION: i64 = 5;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GameCollection {
+    pub id: i64,
+    pub name: String,
+    pub game_ids: Vec<String>,
+}
 
 /// SQLite is the source of truth for GCC-owned game state. Provider IDs remain
 /// separate so a game can have multiple store identities without conflating them.
 pub struct LocalDatabase {
     connection: Connection,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct GameProfile {
+    pub power_preset_id: Option<String>,
+    pub apply_power_on_launch: bool,
+    pub hud_corner: String,
+    pub hud_scale: u8,
+    pub recording_quality: String,
+    pub recording_microphone: bool,
+    pub launch_arguments: Vec<String>,
+}
+
+impl Default for GameProfile {
+    fn default() -> Self {
+        Self {
+            power_preset_id: None,
+            apply_power_on_launch: false,
+            hud_corner: "top-right".into(),
+            hud_scale: 100,
+            recording_quality: "high".into(),
+            recording_microphone: true,
+            launch_arguments: Vec::new(),
+        }
+    }
+}
+
+impl GameProfile {
+    pub fn validate(&self) -> Result<()> {
+        if !matches!(
+            self.hud_corner.as_str(),
+            "top-left" | "top-right" | "bottom-left" | "bottom-right"
+        ) || !matches!(self.hud_scale, 75 | 100 | 125 | 150)
+            || !matches!(
+                self.recording_quality.as_str(),
+                "balanced" | "high" | "ultra"
+            )
+            || self.launch_arguments.len() > 128
+            || self
+                .launch_arguments
+                .iter()
+                .any(|arg| arg.len() > 4096 || arg.contains('\0'))
+            || self.launch_arguments.iter().map(String::len).sum::<usize>() > 32 * 1024
+        {
+            return Err(GccError::Database("Invalid game profile settings.".into()));
+        }
+        Ok(())
+    }
 }
 
 impl LocalDatabase {
@@ -256,12 +312,126 @@ impl LocalDatabase {
             version = 3;
         }
 
+        if version < 4 {
+            let transaction = connection.transaction().map_err(database_error)?;
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS performance_benchmarks (
+                    session_id TEXT PRIMARY KEY REFERENCES session_records(id) ON DELETE CASCADE,
+                    metrics_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (4);",
+                )
+                .map_err(database_error)?;
+            transaction.commit().map_err(database_error)?;
+            version = 4;
+        }
+
+        if version < 5 {
+            let transaction = connection.transaction().map_err(database_error)?;
+            transaction.execute_batch(
+                "CREATE TABLE game_collections (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL COLLATE NOCASE UNIQUE
+                 );
+                 CREATE TABLE collection_games (
+                    collection_id INTEGER NOT NULL REFERENCES game_collections(id) ON DELETE CASCADE,
+                    gcc_id TEXT NOT NULL REFERENCES games(gcc_id) ON DELETE CASCADE,
+                    PRIMARY KEY(collection_id, gcc_id)
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (5);"
+            ).map_err(database_error)?;
+            transaction.commit().map_err(database_error)?;
+            version = 5;
+        }
+
         if version != CURRENT_SCHEMA_VERSION {
             return Err(GccError::Database(format!(
                 "Unsupported database schema version {version}; expected {CURRENT_SCHEMA_VERSION}"
             )));
         }
         Ok(Self { connection })
+    }
+
+    pub fn list_collections(&self) -> Result<Vec<GameCollection>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, name FROM game_collections ORDER BY name COLLATE NOCASE")
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(database_error)?;
+        let mut collections = Vec::new();
+        for row in rows {
+            let (id, name) = row.map_err(database_error)?;
+            let mut members = self
+                .connection
+                .prepare(
+                    "SELECT gcc_id FROM collection_games WHERE collection_id=?1 ORDER BY gcc_id",
+                )
+                .map_err(database_error)?;
+            let game_ids = members
+                .query_map([id], |row| row.get::<_, String>(0))
+                .map_err(database_error)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(database_error)?;
+            collections.push(GameCollection { id, name, game_ids });
+        }
+        Ok(collections)
+    }
+
+    pub fn save_collection(&self, id: Option<i64>, name: &str, game_ids: &[String]) -> Result<i64> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
+            return Err(GccError::Database(
+                "Collection names must contain 1–80 printable characters.".into(),
+            ));
+        }
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(database_error)?;
+        let id = if let Some(id) = id {
+            let changed = tx
+                .execute(
+                    "UPDATE game_collections SET name=?1 WHERE id=?2",
+                    params![name, id],
+                )
+                .map_err(database_error)?;
+            if changed == 0 {
+                return Err(GccError::Database("Collection not found.".into()));
+            }
+            id
+        } else {
+            tx.execute("INSERT INTO game_collections(name) VALUES (?1)", [name])
+                .map_err(database_error)?;
+            tx.last_insert_rowid()
+        };
+        tx.execute("DELETE FROM collection_games WHERE collection_id=?1", [id])
+            .map_err(database_error)?;
+        for game_id in game_ids.iter().collect::<HashSet<_>>() {
+            tx.execute(
+                "INSERT INTO collection_games(collection_id,gcc_id) VALUES (?1,?2)",
+                params![id, game_id],
+            )
+            .map_err(database_error)?;
+        }
+        tx.commit().map_err(database_error)?;
+        Ok(id)
+    }
+
+    pub fn delete_collection(&self, id: i64) -> Result<()> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM game_collections WHERE id=?1", [id])
+            .map_err(database_error)?;
+        if changed == 0 {
+            return Err(GccError::Database("Collection not found.".into()));
+        }
+        Ok(())
     }
 
     /// Upserts a complete provider snapshot atomically and marks only providers
@@ -482,6 +652,161 @@ impl LocalDatabase {
         rows.map(|row| row.map_err(database_error)).collect()
     }
 
+    pub fn get_game_profile(&self, game_id: &GameId) -> Result<GameProfile> {
+        let row_id = self.game_row_id(game_id)?;
+        let settings: String = self
+            .connection
+            .query_row(
+                "SELECT settings_json FROM game_profiles WHERE game_id = ?1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(database_error)?
+            .unwrap_or_else(|| "{}".into());
+        let mut profile: GameProfile = serde_json::from_str(&settings).map_err(GccError::from)?;
+        let arguments: String = self
+            .connection
+            .query_row(
+                "SELECT launch_arguments FROM launch_configs WHERE game_id = ?1 LIMIT 1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        profile.launch_arguments = serde_json::from_str(&arguments).map_err(GccError::from)?;
+        Ok(profile)
+    }
+
+    pub fn save_game_profile(&self, game_id: &GameId, profile: &GameProfile) -> Result<()> {
+        profile.validate()?;
+        let transaction = self
+            .connection
+            .unchecked_transaction()
+            .map_err(database_error)?;
+        let row_id = find_game_row(&transaction, game_id)?;
+        let action: String = transaction
+            .query_row(
+                "SELECT launch_action_json FROM launch_configs WHERE game_id = ?1 LIMIT 1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        let action: LaunchAction = serde_json::from_str(&action).map_err(GccError::from)?;
+        if !profile.launch_arguments.is_empty()
+            && !matches!(action, LaunchAction::Executable { .. })
+        {
+            return Err(GccError::Database(
+                "Direct launch arguments are unavailable for store handoffs.".into(),
+            ));
+        }
+        let stored: String = transaction
+            .query_row(
+                "SELECT settings_json FROM game_profiles WHERE game_id = ?1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(database_error)?
+            .unwrap_or_else(|| "{}".into());
+        let mut settings: serde_json::Value =
+            serde_json::from_str(&stored).map_err(GccError::from)?;
+        let object = settings
+            .as_object_mut()
+            .ok_or_else(|| GccError::Database("Invalid stored game profile.".into()))?;
+        let values = serde_json::to_value(profile).map_err(GccError::from)?;
+        for (key, value) in values.as_object().expect("profile serializes as object") {
+            if key != "launch_arguments" {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        transaction
+            .execute(
+                "INSERT INTO game_profiles(game_id, settings_json) VALUES (?1, ?2)
+             ON CONFLICT(game_id) DO UPDATE SET settings_json = excluded.settings_json",
+                params![
+                    row_id,
+                    serde_json::to_string(&settings).map_err(GccError::from)?
+                ],
+            )
+            .map_err(database_error)?;
+        transaction
+            .execute(
+                "UPDATE launch_configs SET launch_arguments = ?1 WHERE game_id = ?2",
+                params![
+                    serde_json::to_string(&profile.launch_arguments).map_err(GccError::from)?,
+                    row_id
+                ],
+            )
+            .map_err(database_error)?;
+        transaction.commit().map_err(database_error)
+    }
+
+    pub fn save_enriched_metadata(
+        &self,
+        game_id: &GameId,
+        incoming: gcc_core::GameMetadata,
+    ) -> Result<()> {
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(database_error)?;
+        let stored: String = tx
+            .query_row(
+                "SELECT metadata_json FROM games WHERE gcc_id=?1",
+                [game_id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        let old: gcc_core::GameMetadata = serde_json::from_str(&stored).map_err(GccError::from)?;
+        let metadata = gcc_core::GameMetadata {
+            cover_art: old.cover_art.or(incoming.cover_art),
+            background_art: old.background_art.or(incoming.background_art),
+            icon_art: old.icon_art.or(incoming.icon_art),
+            description: incoming.description.or(old.description),
+            developer: incoming.developer.or(old.developer),
+            publisher: incoming.publisher.or(old.publisher),
+            release_date: incoming.release_date.or(old.release_date),
+            genres: if incoming.genres.is_empty() {
+                old.genres
+            } else {
+                incoming.genres
+            },
+            source: incoming.source.or(old.source),
+            source_url: incoming.source_url.or(old.source_url),
+            updated_at: incoming.updated_at.or(old.updated_at),
+        };
+        let json = serde_json::to_string(&metadata).map_err(GccError::from)?;
+        tx.execute(
+            "UPDATE games SET metadata_json=?1,updated_at=CURRENT_TIMESTAMP WHERE gcc_id=?2",
+            params![json, game_id.to_string()],
+        )
+        .map_err(database_error)?;
+        tx.commit().map_err(database_error)
+    }
+
+    pub fn set_cover_art(&self, game_id: &GameId, url: &str) -> Result<()> {
+        let transaction = self
+            .connection
+            .unchecked_transaction()
+            .map_err(database_error)?;
+        let stored: String = transaction
+            .query_row(
+                "SELECT metadata_json FROM games WHERE gcc_id = ?1",
+                [game_id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        let mut metadata: gcc_core::GameMetadata =
+            serde_json::from_str(&stored).map_err(GccError::from)?;
+        metadata.cover_art = Some(url.to_owned());
+        let json = serde_json::to_string(&metadata).map_err(GccError::from)?;
+        transaction.execute(
+            "UPDATE games SET metadata_json = ?1, updated_at = CURRENT_TIMESTAMP WHERE gcc_id = ?2",
+            params![json, game_id.to_string()]
+        ).map_err(database_error)?;
+        transaction.commit().map_err(database_error)
+    }
+
     pub fn set_favorite(&self, game_id: &GameId, is_favorite: bool) -> Result<()> {
         let changed = self
             .connection
@@ -561,6 +886,7 @@ impl LocalDatabase {
                    playtime_seconds, process_pid, details_json)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET status = excluded.status,
+                   started_at = excluded.started_at,
                    ended_at = excluded.ended_at, playtime_seconds = excluded.playtime_seconds,
                    process_pid = excluded.process_pid, details_json = excluded.details_json",
                 params![
@@ -576,6 +902,56 @@ impl LocalDatabase {
             )
             .map_err(database_error)?;
         Ok(())
+    }
+
+    pub fn save_benchmark(
+        &self,
+        session_id: uuid::Uuid,
+        metrics: &serde_json::Value,
+    ) -> Result<()> {
+        self.connection
+            .execute(
+                "INSERT INTO performance_benchmarks(session_id, metrics_json) VALUES (?1, ?2)
+             ON CONFLICT(session_id) DO UPDATE SET metrics_json = excluded.metrics_json",
+                params![session_id.to_string(), metrics.to_string()],
+            )
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn benchmark_history(&self) -> Result<Vec<serde_json::Value>> {
+        self.game_benchmark_history(None)
+    }
+
+    pub fn game_benchmark_history(
+        &self,
+        game_id: Option<&GameId>,
+    ) -> Result<Vec<serde_json::Value>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT b.session_id, g.gcc_id, g.title, b.created_at, b.metrics_json
+             FROM performance_benchmarks b JOIN session_records s ON s.id = b.session_id
+             JOIN games g ON g.id = s.game_id WHERE (?1 IS NULL OR g.gcc_id = ?1)
+             ORDER BY b.created_at DESC LIMIT 100",
+            )
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([game_id.map(ToString::to_string)], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(database_error)?;
+        rows.map(|row| {
+            let (id, game_id, title, created_at, metrics) = row.map_err(database_error)?;
+            let metrics: serde_json::Value = serde_json::from_str(&metrics).map_err(GccError::from)?;
+            Ok(serde_json::json!({"session_id": id, "game_id": game_id, "title": title, "created_at": created_at, "metrics": metrics}))
+        }).collect()
     }
 
     pub fn get_sessions(&self, game_id: Option<&GameId>) -> Result<Vec<GameSessionRecord>> {
@@ -622,6 +998,31 @@ impl LocalDatabase {
             })
         })
         .collect()
+    }
+
+    pub fn get_compatibility(&self, game_id: &GameId) -> Result<Vec<CompatibilityRecord>> {
+        let row_id = self.game_row_id(game_id)?;
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT target_platform, status, source, source_url, checked_at
+             FROM compatibility_records WHERE game_id = ?1 ORDER BY checked_at DESC",
+            )
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([row_id], |row| {
+                Ok(CompatibilityRecord {
+                    game_id: game_id.clone(),
+                    platform: row.get(0)?,
+                    status: row.get(1)?,
+                    source: row.get(2)?,
+                    source_url: row.get(3)?,
+                    checked_at: row.get(4)?,
+                })
+            })
+            .map_err(database_error)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(database_error)
     }
 
     pub fn upsert_compatibility(&self, record: &CompatibilityRecord) -> Result<()> {
@@ -680,7 +1081,32 @@ fn sync_game(transaction: &Transaction<'_>, game: &GameEntry) -> Result<()> {
         )
         .optional()
         .map_err(database_error)?;
-    let metadata_json = serde_json::to_string(&game.metadata).map_err(GccError::from)?;
+    let mut metadata = game.metadata.clone();
+    if let Some(row_id) = prior {
+        let stored: String = transaction
+            .query_row(
+                "SELECT metadata_json FROM games WHERE id = ?1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        let old: gcc_core::GameMetadata = serde_json::from_str(&stored).map_err(GccError::from)?;
+        // Preserve a cover selected by the user across provider rescans.
+        metadata.cover_art = old.cover_art.or(metadata.cover_art);
+        metadata.background_art = metadata.background_art.or(old.background_art);
+        metadata.icon_art = metadata.icon_art.or(old.icon_art);
+        metadata.description = metadata.description.or(old.description);
+        metadata.developer = metadata.developer.or(old.developer);
+        metadata.publisher = metadata.publisher.or(old.publisher);
+        metadata.release_date = metadata.release_date.or(old.release_date);
+        if metadata.genres.is_empty() {
+            metadata.genres = old.genres;
+        }
+        metadata.source = metadata.source.or(old.source);
+        metadata.source_url = metadata.source_url.or(old.source_url);
+        metadata.updated_at = metadata.updated_at.or(old.updated_at);
+    }
+    let metadata_json = serde_json::to_string(&metadata).map_err(GccError::from)?;
     let action_json = serde_json::to_string(&game.launch_action).map_err(GccError::from)?;
     let arguments_json = serde_json::to_string(&game.launch_arguments).map_err(GccError::from)?;
     let target_json = serde_json::to_string(&game.target).map_err(GccError::from)?;
@@ -1023,6 +1449,101 @@ mod tests {
     }
 
     #[test]
+    fn game_profile_persists_and_rejects_store_arguments() {
+        let mut db = LocalDatabase::new();
+        let mut entry = game("Example", "42");
+        entry.launch_arguments.clear();
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let mut profile = db.get_game_profile(&entry.id).unwrap();
+        profile.hud_corner = "bottom-left".into();
+        profile.hud_scale = 125;
+        profile.recording_quality = "ultra".into();
+        db.save_game_profile(&entry.id, &profile).unwrap();
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let saved = db.get_game_profile(&entry.id).unwrap();
+        assert_eq!(saved.hud_corner, "bottom-left");
+        assert_eq!(saved.hud_scale, 125);
+        assert_eq!(saved.recording_quality, "ultra");
+        profile.launch_arguments = vec!["--unsafe-for-store".into()];
+        assert!(db.save_game_profile(&entry.id, &profile).is_err());
+        assert_eq!(db.get_game_profile(&entry.id).unwrap().hud_scale, 125);
+    }
+
+    #[test]
+    fn selected_cover_survives_provider_rescan() {
+        let mut db = LocalDatabase::new();
+        let mut entry = game("Example", "42");
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam])
+            .unwrap();
+        db.set_cover_art(&entry.id, "https://example.com/custom.jpg")
+            .unwrap();
+        entry.metadata.cover_art = Some("https://example.com/provider.jpg".into());
+        db.sync_discovered_games(&[entry], &[ProviderId::Steam])
+            .unwrap();
+        assert_eq!(
+            db.get_all_games().unwrap()[0].metadata.cover_art.as_deref(),
+            Some("https://example.com/custom.jpg")
+        );
+    }
+
+    #[test]
+    fn enrichment_preserves_custom_cover_and_survives_rescan() {
+        let mut db = LocalDatabase::new();
+        let entry = game("Example", "42");
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam])
+            .unwrap();
+        db.set_cover_art(&entry.id, "https://example.com/custom.jpg")
+            .unwrap();
+        db.save_enriched_metadata(
+            &entry.id,
+            GameMetadata {
+                cover_art: Some("https://example.com/store.jpg".into()),
+                description: Some("Store description".into()),
+                genres: vec!["Action".into()],
+                source: Some("Steam Store".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        db.sync_discovered_games(&[entry], &[ProviderId::Steam])
+            .unwrap();
+        let metadata = &db.get_all_games().unwrap()[0].metadata;
+        assert_eq!(
+            metadata.cover_art.as_deref(),
+            Some("https://example.com/custom.jpg")
+        );
+        assert_eq!(metadata.description.as_deref(), Some("Store description"));
+        assert_eq!(metadata.genres, vec!["Action"]);
+    }
+
+    #[test]
+    fn collections_persist_members_and_roll_back_invalid_updates() {
+        let mut db = LocalDatabase::new();
+        let a = game("A", "1");
+        let b = game("B", "2");
+        db.sync_discovered_games(&[a.clone(), b.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let id = db
+            .save_collection(None, " Favorites ", &[a.id.to_string(), a.id.to_string()])
+            .unwrap();
+        assert_eq!(db.list_collections().unwrap()[0].game_ids.len(), 1);
+        assert!(db
+            .save_collection(Some(id), "Changed", &["missing".into()])
+            .is_err());
+        let saved = db.list_collections().unwrap();
+        assert_eq!(saved[0].name, "Favorites");
+        assert_eq!(saved[0].game_ids, vec![a.id.to_string()]);
+        db.save_collection(Some(id), "Co-op", &[a.id.to_string(), b.id.to_string()])
+            .unwrap();
+        assert_eq!(db.list_collections().unwrap()[0].game_ids.len(), 2);
+        assert!(db.save_collection(None, "co-op", &[]).is_err());
+        db.delete_collection(id).unwrap();
+        assert!(db.list_collections().unwrap().is_empty());
+    }
+
+    #[test]
     fn fresh_database_creates_the_full_milestone_a_schema() {
         let db = LocalDatabase::open_in_memory().unwrap();
         for table in [
@@ -1036,6 +1557,7 @@ mod tests {
             "compatibility_records",
             "legacy_game_ids",
             "provider_scan_state",
+            "performance_benchmarks",
         ] {
             let exists = db
                 .connection
@@ -1047,6 +1569,44 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing migrated table {table}");
         }
+    }
+
+    #[test]
+    fn benchmark_history_links_to_game_sessions() {
+        let mut db = LocalDatabase::open_in_memory().unwrap();
+        let game = game("Benchmark fixture", "benchmark-1");
+        db.sync_discovered_games(&[game.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let session = GameSessionRecord {
+            id: GameId::new().as_uuid(),
+            game_id: game.id,
+            status: GameSessionStatus::Exited,
+            started_at: timestamp_now(),
+            ended_at: Some(timestamp_now()),
+            playtime_seconds: 30,
+            process_pid: Some(1234),
+            details: serde_json::json!({}),
+        };
+        db.insert_session(&session).unwrap();
+        db.save_benchmark(session.id, &serde_json::json!({"average_fps": 60.0}))
+            .unwrap();
+        let history = db.benchmark_history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(
+            db.game_benchmark_history(Some(&session.game_id))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(db
+            .game_benchmark_history(Some(&GameId::new()))
+            .unwrap()
+            .is_empty());
+        assert_eq!(history[0]["title"], "Benchmark fixture");
+        assert_eq!(history[0]["metrics"]["average_fps"], 60.0);
+        assert!(db
+            .save_benchmark(uuid::Uuid::new_v4(), &serde_json::json!({}))
+            .is_err());
     }
 
     #[test]
@@ -1118,6 +1678,34 @@ mod tests {
     }
 
     #[test]
+    fn unverified_store_handoff_is_persisted_without_a_fake_process() {
+        let mut db = LocalDatabase::open_in_memory().unwrap();
+        let game = game("Unverified handoff fixture", "session-unverified");
+        db.sync_discovered_games(&[game.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let session = GameSessionRecord {
+            id: GameId::new().as_uuid(),
+            game_id: game.id,
+            status: GameSessionStatus::ClientHandoff,
+            started_at: timestamp_now(),
+            ended_at: Some(timestamp_now()),
+            playtime_seconds: 0,
+            process_pid: None,
+            details: serde_json::json!({
+                "verification": "unverified",
+                "reason": "No candidate process appeared."
+            }),
+        };
+        db.insert_session(&session).unwrap();
+
+        let stored = db.get_sessions(Some(&session.game_id)).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].status, GameSessionStatus::ClientHandoff);
+        assert_eq!(stored[0].process_pid, None);
+        assert_eq!(stored[0].details["verification"], "unverified");
+    }
+
+    #[test]
     fn migration_preserves_legacy_rows_and_adds_stable_gcc_identity() {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(
@@ -1158,6 +1746,29 @@ mod tests {
             vec!["not-found-yet"]
         );
         assert!(db.get_all_games().unwrap()[0].is_favorite);
+    }
+
+    #[test]
+    fn compatibility_records_round_trip_and_update() {
+        let mut db = LocalDatabase::new();
+        let game = game("Example", "42");
+        db.sync_discovered_games(&[game.clone()], &[ProviderId::Steam])
+            .unwrap();
+        assert!(db.get_compatibility(&game.id).unwrap().is_empty());
+        let mut record = CompatibilityRecord {
+            game_id: game.id.clone(),
+            platform: "Linux / Proton".into(),
+            status: "Gold".into(),
+            source: "ProtonDB".into(),
+            source_url: Some("https://www.protondb.com/app/42".into()),
+            checked_at: timestamp_now(),
+        };
+        db.upsert_compatibility(&record).unwrap();
+        record.status = "Silver".into();
+        db.upsert_compatibility(&record).unwrap();
+        let rows = db.get_compatibility(&game.id).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, "Silver");
     }
 
     #[test]
@@ -1229,5 +1840,37 @@ mod tests {
             .sync_discovered_games(&[collision], &[ProviderId::Steam])
             .is_err());
         assert_eq!(db.get_all_games().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn save_benchmark_and_history_round_trip() {
+        let mut db = LocalDatabase::open_in_memory().unwrap();
+        let game = game("Benchmark Fixture", "bench-1");
+        db.sync_discovered_games(&[game.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let session = GameSessionRecord {
+            id: GameId::new().as_uuid(),
+            game_id: game.id.clone(),
+            status: GameSessionStatus::Running,
+            started_at: timestamp_now(),
+            ended_at: None,
+            playtime_seconds: 60,
+            process_pid: Some(4242),
+            details: serde_json::json!({}),
+        };
+        db.insert_session(&session).unwrap();
+        let metrics = serde_json::json!({
+            "average_fps": 120.5,
+            "low_1_percent": 92.0,
+            "low_0_1_percent": 75.4,
+            "stutter_count": 2,
+            "samples": 600
+        });
+        db.save_benchmark(session.id, &metrics).unwrap();
+        let history = db.benchmark_history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["session_id"], session.id.to_string());
+        assert_eq!(history[0]["title"], "Benchmark Fixture");
+        assert_eq!(history[0]["metrics"]["average_fps"], 120.5);
     }
 }

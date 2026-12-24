@@ -1,9 +1,16 @@
 pub mod audio;
+pub mod artwork;
 pub mod communication;
+pub mod compatibility;
+pub mod frames;
 pub mod games;
+pub mod hud;
 pub mod performance;
+pub mod presets;
+pub mod profiles;
 pub mod recording;
 pub mod rooms;
 pub mod routing;
+pub mod saves;
 pub mod streaming;
 pub mod system;

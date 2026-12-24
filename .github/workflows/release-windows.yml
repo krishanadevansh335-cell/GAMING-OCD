@@ -1,0 +1,46 @@
+name: Windows Release Artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 12.23.0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify release inputs
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
+          ./scripts/Test-WindowsRelease.ps1 -Tag $tag
+      - name: Test frontend
+        run: pnpm --filter desktop test
+      - name: Test desktop Rust
+        run: cargo test -p gaming-ocd-desktop --lib
+      - name: Build Windows installers
+        run: pnpm --filter desktop tauri build
+      - name: Verify installers and generate checksums
+        shell: pwsh
+        run: ./scripts/Test-WindowsRelease.ps1 -VerifyBundles
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          if-no-files-found: error
+          path: |
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/SHA256SUMS.txt

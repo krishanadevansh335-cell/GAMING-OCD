@@ -1,17 +1,302 @@
 use gcc_core::{
     GameEntry, GameId, GameSessionRecord, GameSessionStatus, LaunchOutcome, LaunchRequest,
-    LibraryScanResult, ProviderId,
+    LibraryScanResult, ProcessIdentity, ProviderId,
 };
 use gcc_database::LocalDatabase;
-use gcc_game_mode::GameModeConfig;
-use gcc_launcher::{LaunchExecution, LauncherService};
-use gcc_library::{provider_capabilities, scan_installed_games, ManualProvider};
+use gcc_game_mode::{
+    GameModeConfig, GameModeController, ProcessPriorityLevel, SessionStartOptions,
+};
+use gcc_launcher::{
+    candidate_process_ids, is_candidate_process_running, wait_for_new_candidate_process,
+    LaunchExecution, LauncherService,
+};
+use gcc_library::{
+    discover_game_executables, provider_capabilities, scan_installed_games, ManualProvider,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
 static LAUNCHER: Mutex<Option<LauncherService>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn list_game_collections(
+    app: tauri::AppHandle,
+) -> Result<Vec<gcc_database::GameCollection>, String> {
+    database_for_app(&app)?
+        .list_collections()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_game_collection(
+    app: tauri::AppHandle,
+    id: Option<i64>,
+    name: String,
+    game_ids: Vec<String>,
+) -> Result<i64, String> {
+    database_for_app(&app)?
+        .save_collection(id, &name, &game_ids)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_game_collection(app: tauri::AppHandle, id: i64) -> Result<(), String> {
+    database_for_app(&app)?
+        .delete_collection(id)
+        .map_err(|e| e.to_string())
+}
+
+// Only called after a process exit has been verified. Backup failures do not
+// change the game session outcome or delay its lifecycle event.
+fn backup_after_verified_exit(app: tauri::AppHandle, game_id: GameId) {
+    let failure_app = app.clone();
+    if let Err(error) = std::thread::Builder::new()
+        .name("gcc-save-auto-backup".into())
+        .spawn(
+            move || match super::saves::auto_backup_on_game_exit(game_id.to_string()) {
+                Ok(Some(_)) => {
+                    let _ = app.emit(
+                        "save-auto-backup-result",
+                        serde_json::json!({"game_id": game_id, "ok": true}),
+                    );
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = app.emit(
+                        "save-auto-backup-result",
+                        serde_json::json!({"game_id": game_id, "ok": false, "error": error}),
+                    );
+                }
+            },
+        )
+    {
+        let _ = failure_app.emit("save-auto-backup-result", serde_json::json!({"ok": false, "error": format!("Could not start backup worker: {error}")}));
+    }
+}
+
+// Game Mode currently records a safe session without changing system settings.
+// Its journal is released on every normal watcher exit.
+struct GameModeLease(Option<String>);
+
+impl GameModeLease {
+    fn start(game_id: &str, pid: u32, executable: &str) -> Self {
+        let mut controller = GameModeController::new();
+        let options = SessionStartOptions {
+            game_id: game_id.to_owned(),
+            game_pid: pid,
+            game_exe: executable.to_owned(),
+            candidate_exes: vec![],
+            owner: "tauri".into(),
+            owner_pid: Some(std::process::id()),
+            priority: ProcessPriorityLevel::Normal,
+            switch_power_plan: false,
+            allow_power_switch_on_battery: false,
+        };
+        match controller.start_unified_session(options, false) {
+            Ok(session) => Self(Some(session.journal.session_id)),
+            Err(error) => {
+                eprintln!("GCC could not start safe Game Mode: {error}");
+                Self(None)
+            }
+        }
+    }
+}
+
+impl Drop for GameModeLease {
+    fn drop(&mut self) {
+        if let Some(id) = &self.0 {
+            if let Err(error) = GameModeController::stop_owned_session(id) {
+                eprintln!("GCC could not close Game Mode: {error}");
+            }
+        }
+    }
+}
+
+const STORE_HANDOFF_VERIFY_TIMEOUT: Duration = Duration::from_secs(120);
+const STORE_HANDOFF_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+fn persist_unverified_store_handoff(
+    app: &tauri::AppHandle,
+    session: &mut GameSessionRecord,
+    reason: String,
+) -> Option<String> {
+    session.status = GameSessionStatus::ClientHandoff;
+    session.ended_at = Some(gcc_database::timestamp_now());
+    session.process_pid = None;
+    session.details = serde_json::json!({
+        "verification": "unverified",
+        "reason": reason,
+    });
+    match database_for_app(app).and_then(|database| {
+        database
+            .insert_session(session)
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(()) => None,
+        Err(error) => Some(format!("Could not persist unverified handoff: {error}")),
+    }
+}
+
+fn verify_store_handoff(
+    app: tauri::AppHandle,
+    mut session: GameSessionRecord,
+    game_id: GameId,
+    game_title: String,
+    provider: ProviderId,
+    candidates: Vec<String>,
+    preexisting_pids: Vec<u32>,
+) {
+    let (pid, executable_name) = match wait_for_new_candidate_process(
+        &candidates,
+        &preexisting_pids,
+        STORE_HANDOFF_VERIFY_TIMEOUT,
+        STORE_HANDOFF_POLL_INTERVAL,
+    ) {
+        Ok(Some(process)) => process,
+        Ok(None) => {
+            let reason = format!(
+                "No game process matched the installed executable candidates within {} seconds.",
+                STORE_HANDOFF_VERIFY_TIMEOUT.as_secs()
+            );
+            if let Some(error) = persist_unverified_store_handoff(&app, &mut session, reason) {
+                eprintln!("GCC {error}");
+            }
+            let _ = app.emit(
+                "game-launch-lifecycle",
+                LaunchOutcome::ClientHandoff {
+                    game_id,
+                    game_title,
+                    provider,
+                },
+            );
+            return;
+        }
+        Err(error) => {
+            if let Some(persist_error) = persist_unverified_store_handoff(
+                &app,
+                &mut session,
+                format!("Could not verify the launched process: {error}"),
+            ) {
+                eprintln!("GCC {persist_error}");
+            }
+            let _ = app.emit(
+                "game-launch-lifecycle",
+                LaunchOutcome::ClientHandoff {
+                    game_id,
+                    game_title,
+                    provider,
+                },
+            );
+            return;
+        }
+    };
+
+    let process = ProcessIdentity {
+        pid,
+        launch_token: session.id,
+    };
+    let process_started_at = Instant::now();
+    session.status = GameSessionStatus::Running;
+    session.started_at = gcc_database::timestamp_now();
+    session.ended_at = None;
+    session.playtime_seconds = 0;
+    session.process_pid = Some(pid);
+    session.details = serde_json::json!({
+        "verification": "process_observed",
+        "executable": executable_name,
+    });
+    let mut tracking_error = database_for_app(&app)
+        .and_then(|database| {
+            database
+                .insert_session(&session)
+                .map_err(|error| error.to_string())
+        })
+        .err();
+    if let Some(error) = &tracking_error {
+        session.details["tracking_error"] = serde_json::Value::String(error.clone());
+        let _ = database_for_app(&app).and_then(|database| {
+            database
+                .insert_session(&session)
+                .map_err(|error| error.to_string())
+        });
+    }
+    let _ = app.emit(
+        "game-launch-lifecycle",
+        LaunchOutcome::Running {
+            game_id: game_id.clone(),
+            game_title: game_title.clone(),
+            process: process.clone(),
+            session_id: session.id,
+            tracking_error: tracking_error.clone(),
+        },
+    );
+
+    let _game_mode = GameModeLease::start(&game_id.to_string(), pid, &executable_name);
+    super::frames::start_for_session(app.clone(), pid, session.id);
+    loop {
+        std::thread::sleep(STORE_HANDOFF_POLL_INTERVAL);
+        match is_candidate_process_running(pid, &candidates) {
+            Ok(true) => {}
+            Ok(false) => {
+                session.status = GameSessionStatus::Exited;
+                session.ended_at = Some(gcc_database::timestamp_now());
+                session.playtime_seconds = process_started_at.elapsed().as_secs();
+                session.details = serde_json::json!({
+                    "verification": "process_observed",
+                    "executable": executable_name,
+                });
+                tracking_error = database_for_app(&app)
+                    .and_then(|database| {
+                        database
+                            .insert_session(&session)
+                            .map_err(|error| error.to_string())
+                    })
+                    .err();
+                if let Some(error) = &tracking_error {
+                    session.details["tracking_error"] = serde_json::Value::String(error.clone());
+                }
+                backup_after_verified_exit(app.clone(), game_id.clone());
+                let _ = app.emit(
+                    "game-launch-lifecycle",
+                    LaunchOutcome::Exited {
+                        game_id,
+                        game_title,
+                        process,
+                        exit_code: None,
+                        playtime_seconds: session.playtime_seconds,
+                        tracking_error,
+                    },
+                );
+                return;
+            }
+            Err(error) => {
+                let warning = format!("Could not continue monitoring the handed-off game: {error}");
+                session.details["tracking_error"] = serde_json::Value::String(warning.clone());
+                if let Err(persist_error) = database_for_app(&app).and_then(|database| {
+                    database
+                        .insert_session(&session)
+                        .map_err(|error| error.to_string())
+                }) {
+                    eprintln!("GCC could not persist process monitoring warning: {persist_error}");
+                }
+                let _ = app.emit(
+                    "game-launch-lifecycle",
+                    LaunchOutcome::Running {
+                        game_id,
+                        game_title,
+                        process,
+                        session_id: session.id,
+                        tracking_error: Some(warning),
+                    },
+                );
+                return;
+            }
+        }
+    }
+}
 
 enum HeroicInstallation {
     Executable(PathBuf),
@@ -133,7 +418,7 @@ pub fn open_epic_launcher() -> Result<(), String> {
     }
 }
 
-fn database_for_app(app: &tauri::AppHandle) -> Result<LocalDatabase, String> {
+pub(crate) fn database_for_app(app: &tauri::AppHandle) -> Result<LocalDatabase, String> {
     let local_directory = app
         .path()
         .app_local_data_dir()
@@ -207,6 +492,142 @@ pub fn list_games(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
     })
 }
 
+#[derive(Serialize)]
+pub struct MetadataRefreshResult {
+    updated: usize,
+    artwork_updated: usize,
+    unavailable: usize,
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn refresh_steam_metadata(
+    app: tauri::AppHandle,
+) -> Result<MetadataRefreshResult, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    struct RefreshGuard;
+    impl Drop for RefreshGuard {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return Err("Steam metadata refresh is already running.".into());
+    }
+    let _guard = RefreshGuard;
+    let games = database_for_app(&app)?
+        .get_all_games()
+        .map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let mut result = MetadataRefreshResult {
+        updated: 0,
+        artwork_updated: 0,
+        unavailable: 0,
+        error: None,
+    };
+    // Refresh artwork from local launcher caches without changing installation or launch state.
+    let (local_art, local_errors) = tokio::task::spawn_blocking(|| {
+        use gcc_library::{EpicScanner, GameProvider, HeroicScanner};
+        let mut entries = Vec::new();
+        let mut errors = Vec::new();
+        for provider in [
+            &EpicScanner as &dyn GameProvider,
+            &HeroicScanner as &dyn GameProvider,
+        ] {
+            for scan in [provider.discover_installed(), provider.discover_owned()] {
+                match scan {
+                    Ok(games) => entries.extend(games),
+                    Err(error) => errors.push(error.to_string()),
+                }
+            }
+        }
+        (entries, errors)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    for entry in local_art {
+        if let Some(game) = games
+            .iter()
+            .find(|g| g.provider_game_id == entry.provider_game_id)
+        {
+            let incoming = &entry.metadata;
+            if (game.metadata.cover_art.is_none() && incoming.cover_art.is_some())
+                || (game.metadata.background_art.is_none() && incoming.background_art.is_some())
+                || (game.metadata.icon_art.is_none() && incoming.icon_art.is_some())
+                || (game.metadata.description.is_none() && incoming.description.is_some())
+                || (game.metadata.developer.is_none() && incoming.developer.is_some())
+                || (game.metadata.publisher.is_none() && incoming.publisher.is_some())
+                || (game.metadata.release_date.is_none() && incoming.release_date.is_some())
+                || (game.metadata.genres.is_empty() && !incoming.genres.is_empty())
+            {
+                database_for_app(&app)?
+                    .save_enriched_metadata(&game.id, entry.metadata)
+                    .map_err(|e| e.to_string())?;
+                result.artwork_updated += 1;
+            }
+        }
+    }
+    if result.artwork_updated > 0 {
+        let _ = app.emit("library-metadata-updated", ());
+    }
+    if !local_errors.is_empty() {
+        result.error = Some(local_errors.join("; "));
+    }
+    let games = database_for_app(&app)?
+        .get_all_games()
+        .map_err(|e| e.to_string())?;
+    let mut requests = 0;
+    for game in games
+        .into_iter()
+        .filter(|g| g.provider_game_id.provider == ProviderId::Steam)
+    {
+        let recent = game.metadata.source.as_deref() == Some("Steam Store")
+            && game
+                .metadata
+                .updated_at
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok())
+                .is_some_and(|stamp| stamp <= now && now - stamp < 7 * 86400);
+        if recent {
+            continue;
+        }
+        let id = &game.provider_game_id.external_id;
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            result.unavailable += 1;
+            continue;
+        }
+        if requests > 0 {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+        requests += 1;
+        match gcc_library::metadata::fetch_steam_details(id).await {
+            Ok(Some(metadata)) => {
+                database_for_app(&app)?
+                    .save_enriched_metadata(&game.id, metadata)
+                    .map_err(|e| e.to_string())?;
+                result.updated += 1;
+                if result.updated == 1 || result.updated % 10 == 0 {
+                    let _ = app.emit("library-metadata-updated", ());
+                }
+            }
+            Ok(None) => result.unavailable += 1,
+            Err(error) => {
+                result.error = Some(match result.error {
+                    Some(local) => format!("{local}; {error}"),
+                    None => error,
+                });
+                break;
+            }
+        }
+    }
+    let _ = app.emit("library-metadata-updated", ());
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
     let mut database = database_for_app(&app)?;
@@ -250,6 +671,21 @@ pub fn get_game_sessions(
     database_for_app(&app)?
         .get_sessions(id.as_ref())
         .map_err(|error| format!("Could not read game session history: {error}"))
+}
+
+#[tauri::command]
+pub fn set_game_cover(app: tauri::AppHandle, id: GameId, url: String) -> Result<(), String> {
+    let url = url.trim();
+    let parsed = reqwest::Url::parse(url).ok();
+    if url.len() > 2048
+        || url.chars().any(char::is_whitespace)
+        || !parsed.is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
+    {
+        return Err("Enter a valid HTTPS image URL.".into());
+    }
+    database_for_app(&app)?
+        .set_cover_art(&id, url)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -407,6 +843,20 @@ pub fn launch_game_by_id(
         .into_iter()
         .find(|game| game.id == id)
         .ok_or_else(|| format!("Game {id} was not found in the saved library."))?;
+    let store_candidates = if matches!(&game.launch_action, gcc_core::LaunchAction::StoreUri { .. })
+    {
+        game.install_directory
+            .as_deref()
+            .map(|directory| discover_game_executables(std::path::Path::new(directory)))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let preexisting_candidate_pids = if store_candidates.is_empty() {
+        None
+    } else {
+        Some(candidate_process_ids(&store_candidates))
+    };
     let request = LaunchRequest {
         game_id: id.clone(),
         launch_token,
@@ -426,6 +876,7 @@ pub fn launch_game_by_id(
         .insert_session(&session)
         .map_err(|error| format!("Could not record launch request: {error}"))?;
 
+    let mut store_handoff_verification = None;
     let launch_result = {
         let mut launcher_guard = LAUNCHER.lock().map_err(|error| error.to_string())?;
         if launcher_guard.is_none() {
@@ -437,9 +888,7 @@ pub fn launch_game_by_id(
             .launch(&game, &request, |uri| {
                 app.opener()
                     .open_url(uri.to_owned(), None::<&str>)
-                    .map_err(|error| {
-                        format!("Could not hand off to the installed store client: {error}")
-                    })
+                    .map_err(|error| store_handoff_error(game.provider_game_id.provider, error))
             })
     };
 
@@ -478,64 +927,80 @@ pub fn launch_game_by_id(
             let exit_game_id = game_id;
             let exit_game_title = game_title;
             let exit_process = process.clone();
+            let executable_path = match &game.launch_action {
+                gcc_core::LaunchAction::Executable { path } => path.clone(),
+                _ => exit_game_title.clone(),
+            };
             let started_at = std::time::Instant::now();
             if let Err(error) = std::thread::Builder::new()
                 .name(format!("gcc-game-watch-{}", process.pid))
-                .spawn(move || match child.wait() {
-                    Ok(status) => {
-                        let exit_code = status.code();
-                        let playtime_seconds = started_at.elapsed().as_secs();
-                        exit_session.status = GameSessionStatus::Exited;
-                        exit_session.ended_at = Some(gcc_database::timestamp_now());
-                        exit_session.playtime_seconds = playtime_seconds;
-                        exit_session.details = serde_json::json!({ "exit_code": exit_code });
-                        let tracking_error = match database_for_app(&app_handle) {
-                            Ok(database) => match database.insert_session(&exit_session) {
-                                Ok(()) => None,
+                .spawn(move || {
+                    let pid = child.id();
+                    let _game_mode =
+                        GameModeLease::start(&exit_game_id.to_string(), pid, &executable_path);
+                    super::frames::start_for_session(app_handle.clone(), pid, exit_session.id);
+                    match child.wait() {
+                        Ok(status) => {
+                            let exit_code = status.code();
+                            let playtime_seconds = started_at.elapsed().as_secs();
+                            exit_session.status = GameSessionStatus::Exited;
+                            exit_session.ended_at = Some(gcc_database::timestamp_now());
+                            exit_session.playtime_seconds = playtime_seconds;
+                            exit_session.details = serde_json::json!({ "exit_code": exit_code });
+                            let tracking_error = match database_for_app(&app_handle) {
+                                Ok(database) => match database.insert_session(&exit_session) {
+                                    Ok(()) => None,
+                                    Err(error) => {
+                                        let warning = format!(
+                                            "Could not persist completed game session: {error}"
+                                        );
+                                        eprintln!("GCC {warning}");
+                                        Some(warning)
+                                    }
+                                },
                                 Err(error) => {
-                                    let warning = format!(
-                                        "Could not persist completed game session: {error}"
-                                    );
-                                    eprintln!("GCC {warning}");
-                                    Some(warning)
+                                    Some(format!("Could not open session database: {error}"))
                                 }
-                            },
-                            Err(error) => Some(format!("Could not open session database: {error}")),
-                        };
-                        let _ = app_handle.emit(
-                            "game-launch-lifecycle",
-                            LaunchOutcome::Exited {
-                                game_id: exit_game_id,
-                                game_title: exit_game_title,
-                                process: exit_process,
-                                exit_code,
-                                playtime_seconds,
-                                tracking_error,
-                            },
-                        );
-                    }
-                    Err(error) => {
-                        let mut warning = format!("Could not verify game process exit: {error}");
-                        exit_session.details = serde_json::json!({ "tracking_error": warning });
-                        let tracking_result = database_for_app(&app_handle).and_then(|database| {
-                            database
-                                .insert_session(&exit_session)
-                                .map_err(|error| error.to_string())
-                        });
-                        if let Err(error) = tracking_result {
-                            warning
-                                .push_str(&format!("; could not persist tracking state: {error}"));
+                            };
+                            backup_after_verified_exit(app_handle.clone(), exit_game_id.clone());
+                            let _ = app_handle.emit(
+                                "game-launch-lifecycle",
+                                LaunchOutcome::Exited {
+                                    game_id: exit_game_id,
+                                    game_title: exit_game_title,
+                                    process: exit_process,
+                                    exit_code,
+                                    playtime_seconds,
+                                    tracking_error,
+                                },
+                            );
                         }
-                        let _ = app_handle.emit(
-                            "game-launch-lifecycle",
-                            LaunchOutcome::Running {
-                                game_id: exit_game_id,
-                                game_title: exit_game_title,
-                                process: exit_process.clone(),
-                                session_id: exit_process.launch_token,
-                                tracking_error: Some(warning),
-                            },
-                        );
+                        Err(error) => {
+                            let mut warning =
+                                format!("Could not verify game process exit: {error}");
+                            exit_session.details = serde_json::json!({ "tracking_error": warning });
+                            let tracking_result =
+                                database_for_app(&app_handle).and_then(|database| {
+                                    database
+                                        .insert_session(&exit_session)
+                                        .map_err(|error| error.to_string())
+                                });
+                            if let Err(error) = tracking_result {
+                                warning.push_str(&format!(
+                                    "; could not persist tracking state: {error}"
+                                ));
+                            }
+                            let _ = app_handle.emit(
+                                "game-launch-lifecycle",
+                                LaunchOutcome::Running {
+                                    game_id: exit_game_id,
+                                    game_title: exit_game_title,
+                                    process: exit_process.clone(),
+                                    session_id: exit_process.launch_token,
+                                    tracking_error: Some(warning),
+                                },
+                            );
+                        }
                     }
                 })
             {
@@ -561,10 +1026,57 @@ pub fn launch_game_by_id(
         }
         Ok(LaunchExecution::HandedOff(outcome)) => {
             session.status = GameSessionStatus::ClientHandoff;
-            session.ended_at = Some(gcc_database::timestamp_now());
+            session.ended_at = None;
+            session.details = serde_json::json!({ "verification": "pending" });
             database
                 .insert_session(&session)
                 .map_err(|error| format!("Could not save client handoff: {error}"))?;
+            let provider = match &outcome {
+                LaunchOutcome::ClientHandoff { provider, .. } => *provider,
+                _ => return Err("Launcher returned an invalid store handoff result.".into()),
+            };
+            if store_candidates.is_empty() {
+                if let Some(error) = persist_unverified_store_handoff(
+                    &app,
+                    &mut session,
+                    "No candidate game executable was found in the installation directory.".into(),
+                ) {
+                    eprintln!("GCC {error}");
+                }
+            } else {
+                match &preexisting_candidate_pids {
+                    Some(Ok(pids)) => {
+                        store_handoff_verification = Some((
+                            session.clone(),
+                            game.id.clone(),
+                            game.title.clone(),
+                            provider,
+                            store_candidates.clone(),
+                            pids.clone(),
+                        ));
+                    }
+                    Some(Err(error)) => {
+                        if let Some(persist_error) = persist_unverified_store_handoff(
+                            &app,
+                            &mut session,
+                            format!(
+                                "Could not snapshot running game processes before handoff: {error}"
+                            ),
+                        ) {
+                            eprintln!("GCC {persist_error}");
+                        }
+                    }
+                    None => {
+                        if let Some(persist_error) = persist_unverified_store_handoff(
+                            &app,
+                            &mut session,
+                            "Could not snapshot running game processes before handoff.".into(),
+                        ) {
+                            eprintln!("GCC {persist_error}");
+                        }
+                    }
+                }
+            }
             outcome
         }
         Ok(LaunchExecution::Unsupported(outcome)) => {
@@ -590,7 +1102,54 @@ pub fn launch_game_by_id(
         }
     };
     let _ = app.emit("game-launch-lifecycle", outcome.clone());
+    if let Some((session, game_id, game_title, provider, candidates, preexisting_pids)) =
+        store_handoff_verification
+    {
+        let verifier_app = app.clone();
+        let mut failed_session = session.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name(format!("gcc-store-watch-{}", session.id))
+            .spawn(move || {
+                verify_store_handoff(
+                    verifier_app,
+                    session,
+                    game_id,
+                    game_title,
+                    provider,
+                    candidates,
+                    preexisting_pids,
+                )
+            });
+        if let Err(error) = spawn_result {
+            if let Some(persist_error) = persist_unverified_store_handoff(
+                &app,
+                &mut failed_session,
+                format!("Could not start the game process verifier: {error}"),
+            ) {
+                eprintln!("GCC {persist_error}");
+            }
+            let _ = app.emit("game-launch-lifecycle", outcome.clone());
+        }
+    }
     Ok(outcome)
+}
+
+fn store_handoff_error(
+    provider: gcc_core::ProviderId,
+    error: tauri_plugin_opener::Error,
+) -> String {
+    #[cfg(windows)]
+    if matches!(
+        &error,
+        tauri_plugin_opener::Error::Io(io) if io.raw_os_error() == Some(1223)
+    ) {
+        let client = provider.as_str();
+        return format!(
+            "Windows canceled the {client} launch request (error 1223). If a Windows security or confirmation prompt was dismissed, open {client} normally and retry. GCC did not start the game and will not bypass Windows prompts."
+        );
+    }
+
+    format!("Could not hand off to the installed store client: {error}")
 }
 
 #[tauri::command]

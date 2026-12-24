@@ -1,55 +1,124 @@
 import React, { useState } from 'react';
-import { HardDrive, ShieldAlert, UserRound } from 'lucide-react';
+import { Globe, HardDrive, ShieldAlert, UserRound } from 'lucide-react';
 import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
+import { useAppearanceStore, type ColorTheme } from '../../stores/useAppearanceStore';
 
 export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
   const username = useLocalProfileStore(state => state.username);
   const saveUsername = useLocalProfileStore(state => state.saveUsername);
+  const { theme, typography, setTheme, setAdaptive } = useAppearanceStore();
   const [draft, setDraft] = useState(username);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
 
-  return <div className="gcc-content-page gcc-settings-page">
-    <header className="gcc-page-header">
-      <h2 className="text-2xl font-bold tracking-tight text-white">Settings</h2>
-      <p className="text-sm text-neutral-400">Local profile and connected services</p>
-    </header>
+  return (
+    <div className="gcc-content-page gcc-settings-page">
+      <header className="gcc-page-header">
+        <h2>Settings</h2>
+        <p>Manage your local profile, optional online communication account, and platform status.</p>
+      </header>
 
-    <section className="mb-5 max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
-      <div className="flex items-center gap-3">
-        <UserRound className="h-6 w-6 text-emerald-400" />
-        <h3 className="font-bold text-neutral-100">Local profile</h3>
-        <span className="ml-auto rounded-full border border-emerald-800/60 bg-emerald-950/40 px-3 py-1 text-xs font-semibold text-emerald-300">This device</span>
+      <div className="grid max-w-5xl gap-5 lg:grid-cols-2">
+        <section className="gcc-card space-y-4 lg:col-span-2">
+          <h3 className="text-base font-bold text-neutral-100">Appearance</h3>
+          <label className="block space-y-1 text-sm text-neutral-300">
+            Color theme
+            <select className="gcc-control" value={theme} onChange={event => setTheme(event.target.value as ColorTheme)}>
+              <option value="emerald-black">Emerald Black</option>
+              <option value="wine-red-beige">Wine Red Beige</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm text-neutral-300">
+            <input type="checkbox" checked={typography.enabled} onChange={event => setAdaptive(event.target.checked)} />
+            Adaptive game title typography
+          </label>
+          <p className="text-xs text-neutral-400">Game titles use the selected display font. Navigation, chat and settings retain the standard font.</p>
+        </section>
+        <section className="gcc-card flex flex-col gap-4 lg:col-span-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl border border-emerald-800/50 bg-emerald-950/40 text-emerald-400">
+              <UserRound className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-base font-bold text-neutral-100">Local profile</h3>
+              <p className="text-xs text-neutral-400">Saved on this device only. No email, password, or online account required.</p>
+            </div>
+            <span className="gcc-pill gcc-pill-emerald">This device</span>
+          </div>
+          <form
+            className="flex flex-wrap items-center gap-2.5"
+            onSubmit={event => {
+              event.preventDefault();
+              const error = saveUsername(draft);
+              setNotice(error ? { text: error, error: true } : { text: 'Local username saved on this device.', error: false });
+            }}
+          >
+            <input
+              aria-label="Local username"
+              autoComplete="nickname"
+              minLength={3}
+              maxLength={32}
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              placeholder="Choose a local username (3–32 characters)"
+              className="gcc-control min-w-[220px] flex-1"
+            />
+            <button className="gcc-btn gcc-btn-primary">Save local name</button>
+          </form>
+          {notice && (
+            <p role="status" className={`gcc-alert ${notice.error ? 'gcc-alert-err' : 'gcc-alert-ok'}`}>
+              {notice.text}
+            </p>
+          )}
+        </section>
+
+        <section className="gcc-card flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl border border-neutral-800 bg-neutral-950 text-emerald-400">
+                <Globe className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-neutral-100">Online communication</h3>
+                <p className="text-xs text-neutral-400">Optional cloud sync &amp; social</p>
+              </div>
+              <span className="gcc-pill gcc-pill-slate">Optional</span>
+            </div>
+            <p className="text-sm leading-relaxed text-neutral-400">
+              Use an email and password only if you want online GCC communities, messaging, and friend presence. Your local game library stays offline on this device. GCC never asks for your Steam or Epic password.
+            </p>
+          </div>
+          <div>
+            {onConnectAccount ? (
+              <button onClick={onConnectAccount} className="gcc-btn gcc-btn-primary">
+                Sign in or create account
+              </button>
+            ) : (
+              <span className="gcc-pill gcc-pill-emerald">Desktop app online sync available</span>
+            )}
+          </div>
+        </section>
+
+        <section className="gcc-card flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl border border-amber-800/40 bg-amber-950/25 text-amber-300">
+                <HardDrive className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-neutral-100">Operating system handoff</h3>
+                <p className="text-xs text-neutral-400">Windows ↔ Bazzite boot routing</p>
+              </div>
+              <span className="gcc-pill gcc-pill-amber">Unavailable</span>
+            </div>
+            <div className="gcc-alert gcc-alert-warn">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                GCC has no verified, non-destructive boot manager integration on this system. OS handoff controls remain locked until validated safely.
+              </span>
+            </div>
+          </div>
+        </section>
       </div>
-      <p className="mt-3 text-sm text-neutral-400">Choose a username for this installation. No email, password, or online account is needed.</p>
-      <form className="mt-4 flex flex-wrap gap-2" onSubmit={event => {
-        event.preventDefault();
-        const error = saveUsername(draft);
-        setNotice(error ?? 'Local username saved on this device.');
-      }}>
-        <input aria-label="Local username" autoComplete="nickname" minLength={3} maxLength={32} value={draft}
-          onChange={event => setDraft(event.target.value)} placeholder="Your local username"
-          className="min-w-[220px] flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-white" />
-        <button className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-neutral-950">Save local name</button>
-      </form>
-      {notice && <p role="status" className="mt-2 text-xs text-neutral-400">{notice}</p>}
-    </section>
-
-    <section className="mb-5 max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
-      <h3 className="font-bold text-neutral-100">Online communication account</h3>
-      <p className="mt-3 text-sm text-neutral-400">Optional. Use your email and password for your online GCC profile and communication. Your local game library stays on this device. GCC does not need your Steam or Epic password to open those clients.</p>
-      {onConnectAccount && <button onClick={onConnectAccount} className="mt-4 rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-300">Sign in or create online account</button>}
-    </section>
-
-    <section className="max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
-      <div className="flex items-center gap-3">
-        <HardDrive className="h-6 w-6 text-neutral-400" />
-        <h3 className="font-bold text-neutral-100">Operating system handoff</h3>
-        <span className="ml-auto rounded-full border border-amber-800/60 bg-amber-950/40 px-3 py-1 text-xs font-semibold text-amber-300">Unavailable</span>
-      </div>
-      <p className="mt-4 flex items-start gap-2 text-sm text-neutral-400">
-        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-        GCC has no verified, non-destructive boot manager integration on this system. OS handoff controls will be available after that integration is implemented and validated.
-      </p>
-    </section>
-  </div>;
+    </div>
+  );
 };

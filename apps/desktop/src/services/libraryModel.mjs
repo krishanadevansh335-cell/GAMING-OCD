@@ -8,15 +8,43 @@ export function parseLegacyFavoriteIds(rawValue) {
   }
 }
 
-export function filterGames(games, { platform = 'All', favoritesOnly = false, query = '', sort = 'az' } = {}) {
+export function gamePlayStats(sessions = []) {
+  const stats = new Map();
+  for (const session of sessions) {
+    if (session.status !== 'exited' || !session.ended_at) continue;
+    const prior = stats.get(session.game_id) ?? { seconds: 0, lastPlayed: '' };
+    stats.set(session.game_id, {
+      seconds: prior.seconds + Math.max(0, Number(session.playtime_seconds) || 0),
+      lastPlayed: session.started_at > prior.lastPlayed ? session.started_at : prior.lastPlayed,
+    });
+  }
+  return stats;
+}
+
+export function filterGames(games, { platform = 'All', favoritesOnly = false, query = '', sort = 'az',
+  installation = 'all', genre = 'All', collectionIds = null, sessions = [] } = {}) {
   const needle = query.trim().toLowerCase();
   const direction = sort === 'za' ? -1 : 1;
+  const stats = gamePlayStats(sessions);
   return games
     .filter(game => (platform === 'All' || (platform === 'Heroic' ? game.launcher === 'Heroic' : game.platform === platform))
       && (!favoritesOnly || game.is_favorite)
+      && (installation === 'all' || (installation === 'installed' ? game.is_installed : !game.is_installed))
+      && (genre === 'All' || game.metadata?.genres?.includes(genre))
+      && (collectionIds === null || collectionIds.includes(game.id))
       && game.title.toLowerCase().includes(needle))
     .slice()
-    .sort((a, b) => direction * a.title.localeCompare(b.title));
+    .sort((a, b) => {
+      if (sort === 'playtime') {
+        const difference = (stats.get(b.id)?.seconds ?? 0) - (stats.get(a.id)?.seconds ?? 0);
+        if (difference) return difference;
+      }
+      if (sort === 'recent') {
+        const difference = (stats.get(b.id)?.lastPlayed ?? '').localeCompare(stats.get(a.id)?.lastPlayed ?? '');
+        if (difference) return difference;
+      }
+      return direction * a.title.localeCompare(b.title);
+    });
 }
 
 export function describeLaunchOutcome(outcome) {
