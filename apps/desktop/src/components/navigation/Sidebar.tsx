@@ -1,11 +1,12 @@
 import { AudioLines, Cpu, Gamepad2, House, LayoutDashboard, Library, SlidersHorizontal, MessageCircle, Radio, Settings2, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 
 export interface NavigationItem { id: string; label: string; icon: LucideIcon }
+// Provisional sidebar order. Reorder these entries when the UI/UX layout changes.
 export const navItems: NavigationItem[] = [
   { id: 'home', label: 'Home', icon: House },
-  { id: 'session', label: 'Gaming Session', icon: LayoutDashboard },
   { id: 'library', label: 'Game Launcher', icon: Library },
   { id: 'profiles', label: 'Game Profiles', icon: SlidersHorizontal },
+  { id: 'session', label: 'Gaming Session', icon: LayoutDashboard },
   { id: 'compatibility', label: 'Compatibility', icon: ShieldCheck },
   { id: 'performance', label: 'Performance', icon: Cpu },
   { id: 'streaming', label: 'Streaming', icon: Radio },
@@ -32,7 +33,7 @@ export function Sidebar({ active, pinned, mobileOpen, onNavigate, onPin, onClose
           <div className="gcc-sidebar-brand">
             <button className="gcc-brand-link" onClick={() => onNavigate('home')} aria-label="GAMING-OCD home">
               <span className="gcc-brand-icon"><Gamepad2 size={27} strokeWidth={1.8} /></span>
-              <span className="gcc-sidebar-label gcc-brand-text"><strong>GCC</strong><small>Gaming Control Center</small></span>
+              <span className="gcc-sidebar-label gcc-brand-text"><strong>GAMING-OCD</strong><small>Gaming Control Center</small></span>
             </button>
             <button className="gcc-pin gcc-sidebar-label" onClick={onPin} title={pinned ? 'Collapse sidebar' : 'Pin sidebar open'} aria-label={pinned ? 'Collapse sidebar' : 'Pin sidebar open'}>
               {pinned ? '‹' : '›'}

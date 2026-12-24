@@ -30,7 +30,11 @@ use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
 
+mod party_invitations;
+mod security;
 mod social;
+mod steam_social;
+mod voice;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -100,13 +104,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPool::connect(&url).await?;
     sqlx::migrate!().run(&db).await?;
     let (presence, _) = broadcast::channel(512);
+    let cleanup_db = db.clone();
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            timer.tick().await;
+            if sqlx::query("DELETE FROM security_rate_limits WHERE resets_at<=now()")
+                .execute(&cleanup_db)
+                .await
+                .is_err()
+            {
+                tracing::warn!("Could not clean expired security rate limits");
+            }
+            let _ = sqlx::query("DELETE FROM steam_openid_nonces WHERE expires_at<=now()")
+                .execute(&cleanup_db)
+                .await;
+            let _ = sqlx::query("DELETE FROM steam_link_attempts WHERE expires_at<=now()")
+                .execute(&cleanup_db)
+                .await;
+        }
+    });
     let app = build_router(AppState::new(db, presence));
     let addr: SocketAddr = env::var("GCC_COMMUNICATION_BIND")
         .unwrap_or_else(|_| "127.0.0.1:47832".into())
         .parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "communication server listening");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -122,12 +150,29 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/me", get(get_profile).patch(update_profile))
         .route("/v1/events", get(websocket))
         .merge(social::routes())
+        .merge(party_invitations::routes())
+        .merge(steam_social::routes())
+        .merge(voice::routes())
+        .merge(security::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(SetResponseHeaderLayer::if_not_present(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
             axum::http::HeaderValue::from_static("nosniff"),
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|p| p.as_str())
+                    .unwrap_or("unmatched");
+                tracing::info_span!("http_request", method = %request.method(), route = %route)
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_auth,
+        ))
         .with_state(state)
 }
 
@@ -221,16 +266,28 @@ async fn register(
     validate_credentials(&c)?;
     let email = validate_email(&c.email)?;
     let username = c.username.trim().to_ascii_lowercase();
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(c.password.as_bytes(), &salt)
-        .map_err(|_| {
-            ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not hash password.",
-            )
-        })?
-        .to_string();
+    let permit = security::password_permit()?;
+    let password = c.password;
+    let hash = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string())
+    })
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not hash password.",
+        )
+    })?
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not hash password.",
+        )
+    })?;
     let id = Uuid::new_v4();
     let mut tx =
         s.db.begin()
@@ -277,32 +334,45 @@ async fn login(
         ));
     }
     let identity = c.email_or_username.trim().to_ascii_lowercase();
+    security::limit(&s.db, "login_identity", &identity, 12, 900).await?;
     let row = sqlx::query("SELECT id,password_hash,disabled_at FROM users WHERE lower(username)=$1 OR lower(email)=$1")
         .bind(identity)
         .fetch_optional(&s.db)
         .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?
-        .ok_or(ApiError(
-            StatusCode::UNAUTHORIZED,
-            "Invalid username or password.",
-        ))?;
-    let stored_hash: String = row.get("password_hash");
-    let parsed = PasswordHash::new(&stored_hash).map_err(|_| {
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?;
+    let stored_hash: String = row.as_ref().map(|r| r.get("password_hash")).unwrap_or_else(||
+        "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into());
+    let permit = security::password_permit()?;
+    let verified = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        PasswordHash::new(&stored_hash).is_ok_and(|parsed| {
+            Argon2::default()
+                .verify_password(c.password.as_bytes(), &parsed)
+                .is_ok()
+        })
+    })
+    .await
+    .map_err(|_| {
         ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Account credentials are invalid.",
+            "Could not verify password.",
         )
     })?;
-    if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some()
-        || Argon2::default()
-            .verify_password(c.password.as_bytes(), &parsed)
-            .is_err()
-    {
+    let Some(row) = row else {
+        security::audit(&s.db, None, "login_failed").await;
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Invalid username or password.",
+        ));
+    };
+    if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some() || !verified {
+        security::audit(&s.db, Some(row.get("id")), "login_failed").await;
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
         ));
     }
+    security::audit(&s.db, Some(row.get("id")), "login_succeeded").await;
     auth_response(&s.db, row.get("id")).await
 }
 pub(crate) async fn authenticated(db: &PgPool, headers: &HeaderMap) -> ApiResult<Uuid> {
@@ -336,6 +406,7 @@ async fn logout(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Stat
                 "Could not revoke session.",
             )
         })?;
+    security::audit(&s.db, Some(id), "logout").await;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn get_profile(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Profile>> {
@@ -482,11 +553,15 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
                     }
                     _ => true,
                 };
+                if visible && authenticated(&s.db, &headers).await.is_err() { break; }
                 if visible && socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await.is_err() {
                     break;
                 }
             },
-            _ = heartbeat_deadline.tick() => if last_heartbeat.elapsed() > std::time::Duration::from_secs(60) { break; }
+            _ = heartbeat_deadline.tick() => {
+                if last_heartbeat.elapsed() > std::time::Duration::from_secs(60)
+                    || authenticated(&s.db, &headers).await.is_err() { break; }
+            }
         }
     }
     if s.connection_closed(user_id) {
@@ -647,6 +722,46 @@ mod tests {
             ("GET", "/v1/reports", "{}"),
             ("PATCH", report.as_str(), r#"{"status":"closed"}"#),
             ("GET", "/v1/notifications", "{}"),
+            ("GET", "/v1/party-invitations", "{}"),
+            ("GET", "/v1/parties", "{}"),
+            (
+                "POST",
+                "/v1/parties/00000000-0000-0000-0000-000000000001/voice-token",
+                "{}",
+            ),
+            ("GET", "/v1/steam/link", "{}"),
+            ("POST", "/v1/steam/link/start", "{}"),
+            ("POST", "/v1/steam/link/confirm", r#"{"code":"test"}"#),
+            ("DELETE", "/v1/steam/link", "{}"),
+            ("GET", "/v1/steam/friends", "{}"),
+            ("GET", "/v1/friend-links", "{}"),
+            ("POST", "/v1/friend-links", "{}"),
+            ("POST", "/v1/friend-links/accept", r#"{"code":"test"}"#),
+            (
+                "DELETE",
+                "/v1/friend-links/00000000-0000-0000-0000-000000000001",
+                "{}",
+            ),
+            (
+                "POST",
+                "/v1/party-invitations",
+                r#"{"recipient_id":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                "POST",
+                "/v1/party-invitations/00000000-0000-0000-0000-000000000001/accept",
+                "{}",
+            ),
+            (
+                "POST",
+                "/v1/party-invitations/00000000-0000-0000-0000-000000000001/decline",
+                "{}",
+            ),
+            (
+                "DELETE",
+                "/v1/party-invitations/00000000-0000-0000-0000-000000000001",
+                "{}",
+            ),
             ("POST", notification.as_str(), "{}"),
             ("GET", "/v1/notification-preferences", "{}"),
             (
@@ -1131,9 +1246,12 @@ mod tests {
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 3);
+        assert_eq!(migrations.len(), 6);
         assert_eq!(migrations[0].version, 1);
         assert_eq!(migrations[1].version, 2);
         assert_eq!(migrations[2].version, 3);
+        assert_eq!(migrations[3].version, 4);
+        assert_eq!(migrations[4].version, 5);
+        assert_eq!(migrations[5].version, 6);
     }
 }

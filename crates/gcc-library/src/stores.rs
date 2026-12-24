@@ -31,6 +31,8 @@ fn artwork(value: &Value) -> Option<String> {
         "VaultThumbnailUrl",
         "art_cover",
         "artCover",
+        "art_square",
+        "artSquare",
         "image",
         "imageUrl",
     ]
@@ -50,8 +52,62 @@ fn artwork(value: &Value) -> Option<String> {
             })
             .filter_map(|image| field(image, "url")),
     )
-    .find(|url| url.starts_with("https://"))
-    .map(str::to_owned)
+    .find_map(|url| {
+        if url.starts_with("https://") {
+            Some(url.to_owned())
+        } else if url.starts_with("//images.gog-statics.com/")
+            || url.starts_with("//images.gog.com/")
+        {
+            Some(format!("https:{url}"))
+        } else {
+            None
+        }
+    })
+}
+
+fn store_metadata(value: &Value) -> GameMetadata {
+    let cover = ["art_square", "artSquare"]
+        .into_iter()
+        .filter_map(|key| field(value, key))
+        .find(|url| url.starts_with("https://"))
+        .map(str::to_owned);
+    GameMetadata {
+        description: field(value, "description").or_else(|| field(value, "longDescription")).map(str::to_owned),
+        developer: field(value, "developer").map(str::to_owned),
+        publisher: field(value, "publisher").map(str::to_owned),
+        release_date: field(value, "releaseDate").or_else(|| field(value, "release_date")).map(str::to_owned),
+        genres: value.get("genres").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|genre| genre.as_str().or_else(|| field(genre, "name")))
+            .map(str::to_owned).collect(),
+        cover_art: cover.or_else(|| artwork(value)),
+        background_art: artwork(value),
+        icon_art: ["art_logo", "artLogo", "art_icon", "artIcon"]
+            .into_iter()
+            .filter_map(|key| field(value, key))
+            .find(|url| url.starts_with("https://"))
+            .map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+fn epic_cached_metadata(app: &str) -> Option<GameMetadata> {
+    for root in heroic_config_roots() {
+        let Ok(Some(cache)) = read_json(&root.join("store_cache/legendary_library.json")) else {
+            continue;
+        };
+        if let Some(item) = cache
+            .get("library")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| field(item, "app_name") == Some(app))
+            })
+        {
+            return Some(store_metadata(item));
+        }
+    }
+    None
 }
 
 fn uri_component(value: &str) -> String {
@@ -145,7 +201,7 @@ fn epic_manifest(value: &Value) -> Option<GameEntry> {
         ),
         "Epic",
     );
-    game.metadata.cover_art = artwork(value);
+    game.metadata = store_metadata(value);
     Some(game)
 }
 
@@ -193,6 +249,14 @@ impl GameProvider for EpicScanner {
                     match read_json(&path) {
                         Ok(Some(value)) => {
                             if let Some(game) = epic_manifest(&value) {
+                                let mut game = game;
+                                if game.metadata.cover_art.is_none() {
+                                    if let Some(cached) =
+                                        epic_cached_metadata(&game.provider_game_id.external_id)
+                                    {
+                                        game.metadata = cached;
+                                    }
+                                }
                                 games.push(game);
                             }
                         }
@@ -327,10 +391,7 @@ impl GameProvider for HeroicScanner {
                                 is_favorite: false,
                                 is_installed: false,
                                 legacy_ids: vec![],
-                                metadata: GameMetadata {
-                                    cover_art: artwork(item),
-                                    ..Default::default()
-                                },
+                                metadata: store_metadata(item),
                             });
                         }
                     }
@@ -363,17 +424,24 @@ impl GameProvider for HeroicScanner {
                                 "legendary",
                                 PlatformId::Epic,
                             ) {
-                                game.metadata.cover_art = artwork(info).or_else(|| {
-                                    epic_library
-                                        .get("library")
-                                        .and_then(Value::as_array)
-                                        .and_then(|items| {
-                                            items
-                                                .iter()
-                                                .find(|item| field(item, "app_name") == Some(app))
-                                        })
-                                        .and_then(artwork)
-                                });
+                                let cached = epic_library
+                                    .get("library")
+                                    .and_then(Value::as_array)
+                                    .and_then(|items| {
+                                        items
+                                            .iter()
+                                            .find(|item| field(item, "app_name") == Some(app))
+                                    });
+                                game.metadata = store_metadata(info);
+                                if let Some(cached) = cached {
+                                    let extra = store_metadata(cached);
+                                    game.metadata.cover_art =
+                                        game.metadata.cover_art.or(extra.cover_art);
+                                    game.metadata.background_art =
+                                        game.metadata.background_art.or(extra.background_art);
+                                    game.metadata.icon_art =
+                                        game.metadata.icon_art.or(extra.icon_art);
+                                }
                                 games.push(game);
                             }
                         }
@@ -413,17 +481,23 @@ impl GameProvider for HeroicScanner {
                             "gog",
                             PlatformId::Gog,
                         ) {
-                            game.metadata.cover_art = artwork(info).or_else(|| {
-                                titles
-                                    .get("games")
-                                    .and_then(Value::as_array)
-                                    .and_then(|items| {
-                                        items
-                                            .iter()
-                                            .find(|item| field(item, "app_name") == Some(app))
-                                    })
-                                    .and_then(artwork)
-                            });
+                            game.metadata = store_metadata(info);
+                            if let Some(cached) = titles
+                                .get("games")
+                                .and_then(Value::as_array)
+                                .and_then(|items| {
+                                    items
+                                        .iter()
+                                        .find(|item| field(item, "app_name") == Some(app))
+                                })
+                            {
+                                let extra = store_metadata(cached);
+                                game.metadata.cover_art =
+                                    game.metadata.cover_art.or(extra.cover_art);
+                                game.metadata.background_art =
+                                    game.metadata.background_art.or(extra.background_art);
+                                game.metadata.icon_art = game.metadata.icon_art.or(extra.icon_art);
+                            }
                             games.push(game);
                         }
                     }
@@ -448,6 +522,36 @@ mod tests {
         assert!(artwork(&json!({"VaultThumbnailUrl": "file:///private/image.jpg"})).is_none());
         assert_eq!(artwork(&json!({"keyImages": [{"type": "DieselGameBoxWide", "url": "https://images.example/wide.jpg"}]})).as_deref(),
             Some("https://images.example/wide.jpg"));
+    }
+
+    #[test]
+    fn heroic_artwork_distinguishes_cover_banner_and_logo() {
+        let art = store_metadata(&json!({
+            "art_square": "https://example.com/cover.jpg",
+            "art_cover": "//images.gog-statics.com/banner.jpg",
+            "art_logo": "https://example.com/logo.png"
+        }));
+        assert_eq!(
+            art.cover_art.as_deref(),
+            Some("https://example.com/cover.jpg")
+        );
+        assert_eq!(
+            art.background_art.as_deref(),
+            Some("https://images.gog-statics.com/banner.jpg")
+        );
+        assert_eq!(
+            art.icon_art.as_deref(),
+            Some("https://example.com/logo.png")
+        );
+    }
+
+    #[test]
+    fn store_cache_extracts_available_details() {
+        let metadata = store_metadata(&json!({"description":"Example", "developer":"Studio",
+            "publisher":"Publisher", "releaseDate":"2024", "genres":["Action", {"name":"Adventure"}]}));
+        assert_eq!(metadata.description.as_deref(), Some("Example"));
+        assert_eq!(metadata.developer.as_deref(), Some("Studio"));
+        assert_eq!(metadata.genres, vec!["Action", "Adventure"]);
     }
 
     #[test]

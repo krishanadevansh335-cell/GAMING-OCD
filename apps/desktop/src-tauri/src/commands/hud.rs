@@ -118,7 +118,10 @@ pub fn parse_shortcut(input: &str) -> Result<ParsedShortcut, String> {
                     }
                     0x70 + (n - 1)
                 } else if key.len() == 1 {
-                    let ch = key.chars().next().unwrap().to_ascii_uppercase();
+                    let Some(first) = key.chars().next() else {
+                        return Err(format!("Unsupported shortcut key '{part}'."));
+                    };
+                    let ch = first.to_ascii_uppercase();
                     if ch.is_ascii_alphanumeric() {
                         ch as u32
                     } else {

@@ -21,6 +21,34 @@ use tauri::{Emitter, Manager};
 
 static LAUNCHER: Mutex<Option<LauncherService>> = Mutex::new(None);
 
+#[tauri::command]
+pub fn list_game_collections(
+    app: tauri::AppHandle,
+) -> Result<Vec<gcc_database::GameCollection>, String> {
+    database_for_app(&app)?
+        .list_collections()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_game_collection(
+    app: tauri::AppHandle,
+    id: Option<i64>,
+    name: String,
+    game_ids: Vec<String>,
+) -> Result<i64, String> {
+    database_for_app(&app)?
+        .save_collection(id, &name, &game_ids)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_game_collection(app: tauri::AppHandle, id: i64) -> Result<(), String> {
+    database_for_app(&app)?
+        .delete_collection(id)
+        .map_err(|e| e.to_string())
+}
+
 // Only called after a process exit has been verified. Backup failures do not
 // change the game session outcome or delay its lifecycle event.
 fn backup_after_verified_exit(app: tauri::AppHandle, game_id: GameId) {
@@ -464,6 +492,142 @@ pub fn list_games(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
     })
 }
 
+#[derive(Serialize)]
+pub struct MetadataRefreshResult {
+    updated: usize,
+    artwork_updated: usize,
+    unavailable: usize,
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn refresh_steam_metadata(
+    app: tauri::AppHandle,
+) -> Result<MetadataRefreshResult, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    struct RefreshGuard;
+    impl Drop for RefreshGuard {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return Err("Steam metadata refresh is already running.".into());
+    }
+    let _guard = RefreshGuard;
+    let games = database_for_app(&app)?
+        .get_all_games()
+        .map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let mut result = MetadataRefreshResult {
+        updated: 0,
+        artwork_updated: 0,
+        unavailable: 0,
+        error: None,
+    };
+    // Refresh artwork from local launcher caches without changing installation or launch state.
+    let (local_art, local_errors) = tokio::task::spawn_blocking(|| {
+        use gcc_library::{EpicScanner, GameProvider, HeroicScanner};
+        let mut entries = Vec::new();
+        let mut errors = Vec::new();
+        for provider in [
+            &EpicScanner as &dyn GameProvider,
+            &HeroicScanner as &dyn GameProvider,
+        ] {
+            for scan in [provider.discover_installed(), provider.discover_owned()] {
+                match scan {
+                    Ok(games) => entries.extend(games),
+                    Err(error) => errors.push(error.to_string()),
+                }
+            }
+        }
+        (entries, errors)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    for entry in local_art {
+        if let Some(game) = games
+            .iter()
+            .find(|g| g.provider_game_id == entry.provider_game_id)
+        {
+            let incoming = &entry.metadata;
+            if (game.metadata.cover_art.is_none() && incoming.cover_art.is_some())
+                || (game.metadata.background_art.is_none() && incoming.background_art.is_some())
+                || (game.metadata.icon_art.is_none() && incoming.icon_art.is_some())
+                || (game.metadata.description.is_none() && incoming.description.is_some())
+                || (game.metadata.developer.is_none() && incoming.developer.is_some())
+                || (game.metadata.publisher.is_none() && incoming.publisher.is_some())
+                || (game.metadata.release_date.is_none() && incoming.release_date.is_some())
+                || (game.metadata.genres.is_empty() && !incoming.genres.is_empty())
+            {
+                database_for_app(&app)?
+                    .save_enriched_metadata(&game.id, entry.metadata)
+                    .map_err(|e| e.to_string())?;
+                result.artwork_updated += 1;
+            }
+        }
+    }
+    if result.artwork_updated > 0 {
+        let _ = app.emit("library-metadata-updated", ());
+    }
+    if !local_errors.is_empty() {
+        result.error = Some(local_errors.join("; "));
+    }
+    let games = database_for_app(&app)?
+        .get_all_games()
+        .map_err(|e| e.to_string())?;
+    let mut requests = 0;
+    for game in games
+        .into_iter()
+        .filter(|g| g.provider_game_id.provider == ProviderId::Steam)
+    {
+        let recent = game.metadata.source.as_deref() == Some("Steam Store")
+            && game
+                .metadata
+                .updated_at
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok())
+                .is_some_and(|stamp| stamp <= now && now - stamp < 7 * 86400);
+        if recent {
+            continue;
+        }
+        let id = &game.provider_game_id.external_id;
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            result.unavailable += 1;
+            continue;
+        }
+        if requests > 0 {
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+        requests += 1;
+        match gcc_library::metadata::fetch_steam_details(id).await {
+            Ok(Some(metadata)) => {
+                database_for_app(&app)?
+                    .save_enriched_metadata(&game.id, metadata)
+                    .map_err(|e| e.to_string())?;
+                result.updated += 1;
+                if result.updated == 1 || result.updated % 10 == 0 {
+                    let _ = app.emit("library-metadata-updated", ());
+                }
+            }
+            Ok(None) => result.unavailable += 1,
+            Err(error) => {
+                result.error = Some(match result.error {
+                    Some(local) => format!("{local}; {error}"),
+                    None => error,
+                });
+                break;
+            }
+        }
+    }
+    let _ = app.emit("library-metadata-updated", ());
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
     let mut database = database_for_app(&app)?;
@@ -512,12 +676,10 @@ pub fn get_game_sessions(
 #[tauri::command]
 pub fn set_game_cover(app: tauri::AppHandle, id: GameId, url: String) -> Result<(), String> {
     let url = url.trim();
-    let host = url
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next());
+    let parsed = reqwest::Url::parse(url).ok();
     if url.len() > 2048
         || url.chars().any(char::is_whitespace)
-        || !host.is_some_and(|host| !host.is_empty() && !host.contains('@') && !host.contains('\\'))
+        || !parsed.is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
     {
         return Err("Enter a valid HTTPS image URL.".into());
     }

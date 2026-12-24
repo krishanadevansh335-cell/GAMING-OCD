@@ -168,6 +168,7 @@ pub(crate) async fn can_see_presence(
             WHERE (b.blocker_id = $1 AND b.blocked_id = $2)
                OR (b.blocker_id = $2 AND b.blocked_id = $1)
         )
+        AND COALESCE((SELECT share_presence FROM privacy_settings WHERE user_id=$2), true)
         "#,
     )
     .bind(viewer)
@@ -1311,6 +1312,7 @@ async fn request_friend(
     Json(input): Json<FriendInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let u = user(&s.db, &h).await?;
+    crate::security::limit(&s.db, "friend_request", &u.to_string(), 30, 600).await?;
     validate_text(
         &input.username,
         3,
@@ -1341,7 +1343,7 @@ async fn request_friend(
 }
 async fn list_friends(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let u = user(&s.db, &h).await?;
-    let rows=sqlx::query("SELECT f.id,f.requester_id,f.addressee_id,f.state,other.username,p.display_name FROM friendships f JOIN users other ON other.id=CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END JOIN profiles p ON p.user_id=other.id WHERE (f.requester_id=$1 OR f.addressee_id=$1) AND f.state<>'blocked' ORDER BY f.updated_at DESC").bind(u).fetch_all(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not list friends."))?;
+    let rows=sqlx::query("SELECT f.id,f.requester_id,f.addressee_id,f.state,other.username,p.display_name,coalesce(ps.share_presence,true) AS share_presence FROM friendships f JOIN users other ON other.id=CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END JOIN profiles p ON p.user_id=other.id LEFT JOIN privacy_settings ps ON ps.user_id=other.id WHERE (f.requester_id=$1 OR f.addressee_id=$1) AND f.state<>'blocked' ORDER BY f.updated_at DESC").bind(u).fetch_all(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not list friends."))?;
     let online_users = s.online_users();
     Ok(Json(Value::Array(
         rows.iter()
@@ -1360,7 +1362,7 @@ async fn list_friends(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json
                     "state": row.get::<String, _>("state"),
                     "username": row.get::<String, _>("username"),
                     "display_name": row.get::<String, _>("display_name"),
-                    "online": row.get::<String, _>("state") == "accepted" && online_users.contains(&other_id),
+                    "online": row.get::<String, _>("state") == "accepted" && row.get::<bool,_>("share_presence") && online_users.contains(&other_id),
                 })
             })
             .collect(),
@@ -1723,6 +1725,7 @@ async fn create_invite(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let c = id(&raw)?;
     let u = user(&s.db, &h).await?;
+    crate::security::limit(&s.db, "community_invite_create", &u.to_string(), 30, 600).await?;
     require_community(&s.db, c, u, INVITE).await?;
     if input
         .expires_in_seconds
@@ -1766,6 +1769,7 @@ async fn accept_invite(
     h: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let u = user(&s.db, &h).await?;
+    crate::security::limit(&s.db, "community_invite_accept", &u.to_string(), 60, 600).await?;
     if code.len() != 48 {
         return Err(ApiError(
             StatusCode::NOT_FOUND,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Activity, AlertTriangle, BarChart3, Gauge, RefreshCw } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useGameStore } from '../../stores/useGameStore';
 import { previousGameBenchmark } from '../../services/performanceReports.mjs';
@@ -43,27 +44,29 @@ interface Benchmark {
 
 function FrametimeGraph({ values }: { values: number[] }) {
   if (values.length < 2) return null;
-  const width = 420;
-  const height = 72;
+  const width = 480;
+  const height = 84;
   const maxMs = Math.max(33.4, ...values);
   const points = values
     .map((ms, i) => {
       const x = (i / (values.length - 1)) * width;
-      const y = height - (Math.min(ms, maxMs) / maxMs) * (height - 8) - 4;
+      const y = height - (Math.min(ms, maxMs) / maxMs) * (height - 10) - 5;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(' ');
-  const line16 = height - (16.67 / maxMs) * (height - 8) - 4;
+  const line16 = height - (16.67 / maxMs) * (height - 10) - 5;
 
   return (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
-      <div className="mb-1 flex items-center justify-between text-xs text-neutral-400">
-        <span>Presented frametime (last {values.length} frames)</span>
-        <span>Max {maxMs.toFixed(1)} ms · 60 FPS guide 16.7 ms</span>
+    <div className="gcc-card-subtle">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400">
+        <span className="flex items-center gap-1.5 font-medium text-neutral-300">
+          <Activity size={13} className="text-emerald-400" /> Presented frametime (last {values.length} frames)
+        </span>
+        <span className="font-mono text-[11px]">Max {maxMs.toFixed(1)} ms · 60 FPS guide 16.7 ms</span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-20 w-full" role="img" aria-label="Frametime graph">
-        <line x1="0" y1={line16} x2={width} y2={line16} stroke="#334155" strokeDasharray="4 4" strokeWidth="1" />
-        <polyline fill="none" stroke="#22d3ee" strokeWidth="1.5" points={points} />
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-24 w-full" role="img" aria-label="Frametime graph">
+        <line x1="0" y1={line16} x2={width} y2={line16} stroke="#36453d" strokeDasharray="4 4" strokeWidth="1" />
+        <polyline fill="none" stroke="#25c47a" strokeWidth="1.75" points={points} />
       </svg>
     </div>
   );
@@ -125,10 +128,7 @@ export function FramePerformance() {
       if (!cancelled) timer = setTimeout(monitor, 1000);
     }
     void monitor();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, []);
 
   useEffect(() => {
@@ -150,98 +150,164 @@ export function FramePerformance() {
             ? `PresentMon${engine.version ? ` v${engine.version}` : ''} · ETW ready`
             : `Built-in PresentMon${engine.version ? ` v${engine.version}` : ''} (${engine.source})`;
 
+  const sortedHistory = [...history].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const filteredHistory = sortedHistory.filter(item => !gameFilter || item.game_id === gameFilter);
+
   return (
-    <section className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+    <section className="gcc-card space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-bold text-white">FPS and frametime</h3>
-        <span className={`rounded-full border px-2.5 py-0.5 text-xs ${engineReady ? 'border-emerald-800 bg-emerald-950/40 text-emerald-300' : 'border-neutral-700 bg-neutral-900 text-neutral-400'}`}>
+        <div>
+          <h3 className="flex items-center gap-2 text-base font-bold text-white">
+            <Gauge size={18} className="text-emerald-400" /> FPS &amp; frametime
+          </h3>
+          <p className="mt-0.5 text-xs text-neutral-400">
+            Self-contained Windows ETW capture via built-in PresentMon. No separate install or path setup required.
+          </p>
+        </div>
+        <span className={`gcc-pill ${engineReady ? 'gcc-pill-emerald' : engine?.etw_permission_state === 'denied' ? 'gcc-pill-amber' : 'gcc-pill-slate'}`}>
           {engineLabel}
         </span>
       </div>
-      <p className="text-sm text-neutral-400">
-        Self-contained Windows ETW capture for the verified game process. No separate PresentMon install or path setup is required.
-      </p>
-      <p className="text-xs text-neutral-400">{stats?.pid
-        ? `Capturing process ${stats.pid}`
-        : pid ? `Game process ${pid} detected. Waiting for capture.` : 'Launch a game through GCC to begin capture.'}</p>
-      {engine?.etw_note && <p className="text-xs text-neutral-500">{engine.etw_note}</p>}
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className={`gcc-pill ${stats?.pid ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
+          {stats?.pid ? `Capturing PID ${stats.pid}` : pid ? `Detected PID ${pid}` : 'Idle'}
+        </span>
+        {engine?.etw_note && <span className="text-neutral-500">{engine.etw_note}</span>}
+      </div>
+
       {engine?.etw_permission_state === 'denied' && engine.setup_guidance && (
-        <div role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-xs text-amber-200">
-          <p className="font-semibold">Administrator-authorized ETW setup (one-time)</p>
-          <p className="mt-1">{engine.setup_guidance}</p>
+        <div role="status" className="gcc-alert gcc-alert-warn">
+          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">Administrator-authorized ETW setup (one-time)</p>
+            <p className="mt-0.5">{engine.setup_guidance}</p>
+          </div>
         </div>
       )}
-      {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-      {isTauri() && !stats?.pid && <div className="space-y-2 rounded-lg border border-neutral-700 p-3">
-        <p className="text-sm text-neutral-300">Already playing? Select the game’s rendering process to capture FPS.</p>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => void refreshTargets()} className="rounded border border-neutral-700 px-3 py-1 text-sm">Refresh processes</button>
-          <select aria-label="Game process" value={target} onChange={e => setTarget(e.target.value)} className="rounded bg-neutral-950 p-2 text-sm">
-            <option value="">Select process</option>
-            {targets.map(([id, name]) => <option key={id} value={id}>{name} (PID {id})</option>)}
-          </select>
-          <button disabled={!target} onClick={() => void attach()} className="rounded border border-emerald-700 px-3 py-1 text-sm disabled:opacity-40">Start capture</button>
-        </div>
-        <p className="text-xs text-neutral-400">Manual captures show live metrics without saving a game benchmark.</p>
-      </div>}
-      {stats?.manual && stats.pid && <button onClick={() => void stopManual()} className="rounded border border-neutral-700 px-3 py-1 text-sm">Stop manual capture</button>}
-      {actionError && <p role="alert" className="text-sm text-rose-300">{actionError}</p>}
-      <>
-          {(!stats || stats.samples === 0) && <p role="status" className="rounded-lg border border-neutral-700 bg-neutral-950/50 p-3 text-sm text-neutral-300">
-            {stats?.pid
-              ? stats.target_rows > 0
-                ? `Received ${stats.target_rows} game rows, but no valid frame intervals yet.`
-                : stats.stream_rows > 0
-                  ? `PresentMon received ${stats.stream_rows} rows from other processes and none from the selected game.`
-                  : 'Waiting for PresentMon frame events.'
-              : 'No live frame data yet.'}
-          </p>}
-          <div className="grid grid-cols-2 gap-3 text-sm text-neutral-300 md:grid-cols-4">
-            <p>Presented FPS · {format(stats?.fps)}</p>
-            <p>Displayed FPS · {format(stats?.displayed_fps)}</p>
-            <p>Frame time · {format(stats?.frametime_ms)} ms</p>
-            <p>Average FPS · {format(stats?.average_fps)}</p>
-            <p>1% low · {format(stats?.low_1_percent)}</p>
-            <p>0.1% low · {format(stats?.low_0_1_percent)}</p>
-            <p>Stutters · {stats?.samples ? stats.stutter_count : '—'}</p>
-            <p>Frames · {stats?.samples ?? 0}</p>
+      {error && <p role="alert" className="gcc-alert gcc-alert-err">{error}</p>}
+
+      {isTauri() && !stats?.pid && (
+        <div className="gcc-card-subtle space-y-2.5">
+          <p className="text-xs font-medium text-neutral-300">Already playing? Attach to the game’s rendering process for live FPS.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => void refreshTargets()} className="gcc-btn py-1.5 text-xs">
+              <RefreshCw size={13} /> Refresh processes
+            </button>
+            <select aria-label="Game process" value={target} onChange={e => setTarget(e.target.value)} className="gcc-control w-auto min-w-[200px] flex-1">
+              <option value="">Select process</option>
+              {targets.map(([id, name]) => <option key={id} value={id}>{name} (PID {id})</option>)}
+            </select>
+            <button disabled={!target} onClick={() => void attach()} className="gcc-btn gcc-btn-primary py-1.5 text-xs">
+              Start capture
+            </button>
           </div>
-          {stats && <FrametimeGraph values={stats.recent_frametimes_ms} />}
-      </>
-      <p className="text-xs text-neutral-500">
-        Presented FPS reflects application Present calls on one swap chain; Displayed FPS excludes dropped frames when PresentMon reports display timing. Stutters count frames slower than max(33.3 ms, 2× median). Capture stops when the game closes.
+          <p className="text-[11px] text-neutral-500">Manual captures show live metrics without saving a game benchmark.</p>
+        </div>
+      )}
+
+      {stats?.manual && stats.pid && (
+        <button onClick={() => void stopManual()} className="gcc-btn gcc-btn-danger py-1.5 text-xs">
+          Stop manual capture
+        </button>
+      )}
+      {actionError && <p role="alert" className="gcc-alert gcc-alert-err">{actionError}</p>}
+
+      {(!stats || stats.samples === 0) && (
+        <p role="status" className="gcc-alert text-neutral-300">
+          {stats?.pid
+            ? stats.target_rows > 0
+              ? `Received ${stats.target_rows} game rows, but no valid frame intervals yet.`
+              : stats.stream_rows > 0
+                ? `PresentMon received ${stats.stream_rows} rows from other processes and none from the selected game.`
+                : 'Waiting for PresentMon frame events…'
+            : 'No live frame data yet. Launch a game through GCC or attach to a running process above.'}
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">Presented FPS</span><strong className="gcc-metric-value text-emerald-300">{format(stats?.fps)}</strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">Displayed FPS</span><strong className="gcc-metric-value">{format(stats?.displayed_fps)}</strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">Frame time</span><strong className="gcc-metric-value">{format(stats?.frametime_ms)}<span className="ml-1 text-xs font-normal text-neutral-400">ms</span></strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">Average FPS</span><strong className="gcc-metric-value">{format(stats?.average_fps)}</strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">1% low</span><strong className="gcc-metric-value">{format(stats?.low_1_percent)}</strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">0.1% low</span><strong className="gcc-metric-value">{format(stats?.low_0_1_percent)}</strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">Stutters</span><strong className="gcc-metric-value">{stats?.samples ? stats.stutter_count : '—'}</strong></div>
+        <div className="gcc-metric-tile"><span className="gcc-metric-label">Frames</span><strong className="gcc-metric-value">{stats?.samples ?? 0}</strong></div>
+      </div>
+
+      {stats && <FrametimeGraph values={stats.recent_frametimes_ms} />}
+
+      <p className="text-[11px] text-neutral-500">
+        Presented FPS reflects application Present calls on one swap chain; Displayed FPS excludes dropped frames when display timing is reported. Stutters count frames slower than max(33.3 ms, 2× median).
       </p>
-      <div className="space-y-2 border-t border-neutral-800 pt-3">
-        <h4 className="font-semibold text-white">Benchmark history</h4>
-        <p className="text-xs text-neutral-400">Saved statistics cover the last 6,000 frames of each capture.</p>
-        {history.length === 0 && <p className="text-sm text-neutral-400">No completed benchmarks yet.</p>}
-        {history.length > 0 && <select value={gameFilter} onChange={e => setGameFilter(e.target.value)} className="rounded bg-neutral-950 p-2 text-sm">
-          <option value="">All games</option>
-          {[...new Map(history.map(item => [item.game_id, item.title])).entries()].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-        </select>}
-        {gameFilter && (() => {
-          const sessions = history.filter(item => item.game_id === gameFilter)
-            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-          const latest = sessions[0];
-          if (!latest) return null;
-          const best = Math.max(...sessions.map(item => item.metrics.average_fps ?? 0));
-          return <div className="rounded-lg border border-emerald-900/60 p-3 text-sm text-neutral-300">
-            <h5 className="font-semibold text-white">{latest.title} · Performance report</h5>
-            <p>{sessions.length} saved captures · Latest {format(latest.metrics.average_fps)} FPS · Best average {best > 0 ? format(best) : '—'} FPS</p>
-            <p>Latest 1% low {format(latest.metrics.low_1_percent)} FPS · {latest.metrics.stutter_count} stutters</p>
-          </div>;
-        })()}
-        {[...history].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).filter(item => !gameFilter || item.game_id === gameFilter).map(item => <div key={item.session_id} className="rounded bg-neutral-950/70 p-3 text-sm text-neutral-300">
-          <p className="font-semibold">{item.title} · {item.created_at}</p>
-          <p>Average {format(item.metrics.average_fps)} FPS · 1% low {format(item.metrics.low_1_percent)} · 0.1% low {format(item.metrics.low_0_1_percent)} · {item.metrics.stutter_count} stutters</p>
-          {(() => {
-            const baseline = previousGameBenchmark(history, item)?.metrics.average_fps;
-            const average = item.metrics.average_fps;
-            if (baseline == null || average == null) return null;
-            const delta = average - baseline;
-            return <p className="text-xs text-neutral-400">{delta >= 0 ? '+' : ''}{delta.toFixed(1)} FPS versus previous session for this game</p>;
-          })()}
-        </div>)}
+
+      <div className="space-y-3 border-t border-neutral-800/80 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="flex items-center gap-2 text-sm font-bold text-white">
+              <BarChart3 size={15} className="text-emerald-400" /> Benchmark history
+            </h4>
+            <p className="text-xs text-neutral-500">Saved statistics cover up to the last 6,000 frames of each capture.</p>
+          </div>
+          {history.length > 0 && (
+            <select aria-label="Filter benchmarks by game" value={gameFilter} onChange={e => setGameFilter(e.target.value)} className="gcc-control w-auto min-w-[180px]">
+              <option value="">All games</option>
+              {[...new Map(history.map(item => [item.game_id, item.title])).entries()].map(([id, title]) => (
+                <option key={id} value={id}>{title}</option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {history.length === 0 ? (
+          <div className="gcc-empty py-6">
+            <BarChart3 size={22} className="text-neutral-500" />
+            <p>No completed benchmarks saved yet.</p>
+          </div>
+        ) : (
+          <>
+            {gameFilter && (() => {
+              const latest = filteredHistory[0];
+              if (!latest) return null;
+              const best = Math.max(...filteredHistory.map(item => item.metrics.average_fps ?? 0));
+              return (
+                <div className="gcc-card-subtle grid grid-cols-2 gap-3 border-emerald-800/50 sm:grid-cols-4">
+                  <div><p className="gcc-metric-label">Captures</p><strong className="text-base text-white">{filteredHistory.length}</strong></div>
+                  <div><p className="gcc-metric-label">Latest avg</p><strong className="text-base text-emerald-300">{format(latest.metrics.average_fps)} FPS</strong></div>
+                  <div><p className="gcc-metric-label">Best avg</p><strong className="text-base text-white">{best > 0 ? `${format(best)} FPS` : '—'}</strong></div>
+                  <div><p className="gcc-metric-label">Latest 1% low</p><strong className="text-base text-white">{format(latest.metrics.low_1_percent)} FPS</strong></div>
+                </div>
+              );
+            })()}
+            <div className="space-y-2">
+              {filteredHistory.map(item => {
+                const baseline = previousGameBenchmark(history, item)?.metrics.average_fps;
+                const average = item.metrics.average_fps;
+                const delta = baseline != null && average != null ? average - baseline : null;
+                return (
+                  <div key={item.session_id} className="gcc-card-subtle flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-white">{item.title}</p>
+                      <p className="text-xs text-neutral-500">{item.created_at}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="gcc-pill gcc-pill-emerald">{format(item.metrics.average_fps)} avg FPS</span>
+                      <span className="gcc-pill">1% {format(item.metrics.low_1_percent)}</span>
+                      <span className="gcc-pill">0.1% {format(item.metrics.low_0_1_percent)}</span>
+                      <span className="gcc-pill">{item.metrics.stutter_count} stutters</span>
+                      {delta != null && (
+                        <span className={`gcc-pill ${delta >= 0 ? 'gcc-pill-emerald' : 'gcc-pill-crimson'}`}>
+                          {delta >= 0 ? '+' : ''}{delta.toFixed(1)} FPS vs prev
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
     </section>
   );

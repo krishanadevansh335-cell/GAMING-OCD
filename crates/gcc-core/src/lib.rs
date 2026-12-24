@@ -134,6 +134,7 @@ pub struct GameMetadata {
     pub genres: Vec<String>,
     pub cover_art: Option<String>,
     pub background_art: Option<String>,
+    pub icon_art: Option<String>,
     pub source: Option<String>,
     pub source_url: Option<String>,
     pub updated_at: Option<String>,

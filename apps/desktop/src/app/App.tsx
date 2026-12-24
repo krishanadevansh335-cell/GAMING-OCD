@@ -19,17 +19,39 @@ import { GamingSessionPage } from '../pages/Session/GamingSessionPage';
 import { GameProfilesPage } from '../pages/Profiles/GameProfilesPage';
 import { HudVoiceBridge } from '../components/communication/HudVoiceBridge';
 import { finishSessionPreset } from '../services/sessionPreset';
+import { prefetchGameCovers } from '../services/artwork';
+import { ensureAutomaticMetadata } from '../services/metadataRefresh';
+import { useAppearanceStore } from '../stores/useAppearanceStore';
 
 export const App: React.FC = () => {
   const [accountGateOpen, setAccountGateOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
   const { activeTab, loadGames } = useGameStore();
+  const games = useGameStore(s => s.games);
+  const colorTheme = useAppearanceStore(s => s.theme);
+
+  useEffect(() => { document.documentElement.dataset.gccTheme = colorTheme; }, [colorTheme]);
   const account = useCommunicationStore(s => s.profile);
   const restoreAccount = useCommunicationStore(s => s.restore);
   const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
 
   useEffect(() => {
     loadGames();
+  }, [loadGames]);
+
+  useEffect(() => { prefetchGameCovers(games); }, [games]);
+
+  const hasGames = games.length > 0;
+  useEffect(() => {
+    if (!isTauri() || !hasGames) return;
+    void ensureAutomaticMetadata().then(() => loadGames()).catch(() => {});
+  }, [hasGames, loadGames]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    const subscription = listen('library-metadata-updated', () => { void loadGames(); });
+    return () => { disposed = true; void subscription.then(stop => { if (disposed) stop(); }).catch(() => {}); };
   }, [loadGames]);
 
   useEffect(() => {

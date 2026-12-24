@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod metadata;
 mod stores;
 pub use stores::{EpicScanner, HeroicScanner};
 

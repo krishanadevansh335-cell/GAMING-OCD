@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod artwork;
 pub mod communication;
 pub mod compatibility;
 pub mod frames;

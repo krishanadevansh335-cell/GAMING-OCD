@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ExternalLink, Gamepad2, RefreshCw, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useGameStore } from '../../stores/useGameStore';
@@ -10,6 +11,14 @@ interface CompatibilityRecord {
   source: string;
   source_url: string | null;
   checked_at: string;
+}
+
+function statusPillClass(status: string): string {
+  const s = status.toLowerCase();
+  if (s.includes('native') || s.includes('platinum') || s.includes('gold')) return 'gcc-pill gcc-pill-emerald';
+  if (s.includes('silver') || s.includes('bronze')) return 'gcc-pill gcc-pill-amber';
+  if (s.includes('borked') || s.includes('unsupported') || s.includes('broken')) return 'gcc-pill gcc-pill-crimson';
+  return 'gcc-pill gcc-pill-slate';
 }
 
 export function CompatibilityPage() {
@@ -34,7 +43,10 @@ export function CompatibilityPage() {
     setErrors(current => ({ ...current, [id]: '' }));
     try {
       const record = await invoke<CompatibilityRecord>('refresh_game_compatibility', { id });
-      setRecords(current => ({ ...current, [id]: [record, ...(current[id] ?? []).filter(r => r.source !== record.source || r.platform !== record.platform)] }));
+      setRecords(current => ({
+        ...current,
+        [id]: [record, ...(current[id] ?? []).filter(r => r.source !== record.source || r.platform !== record.platform)],
+      }));
     } catch (error) {
       setErrors(current => ({ ...current, [id]: String(error) }));
     } finally {
@@ -42,29 +54,103 @@ export function CompatibilityPage() {
     }
   }
 
-  return <div className="gcc-content-page gcc-compatibility-page">
-    <header className="gcc-page-header">
-      <h2 className="text-2xl font-bold tracking-tight text-white">Cross-OS Compatibility Matrix</h2>
-      <p className="text-sm text-neutral-400">Check community-reported Linux compatibility through ProtonDB for Steam games.</p>
-    </header>
-    <div className="space-y-3">
-      {games.map(game => <article key={game.id} className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/40 p-4">
-        <h4 className="font-semibold text-neutral-200">{game.title}</h4>
-        <p className="text-xs text-neutral-400">Windows · {game.is_installed ? 'Installed locally' : 'Installation not detected'}</p>
-        {(records[game.id] ?? []).map(record => <div key={record.platform + record.source} className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="text-neutral-300">{record.platform} · {record.status}</span>
-          {record.source_url && <button className="text-cyan-300 underline" onClick={() => void openUrl(record.source_url!).catch(error => setErrors(current => ({ ...current, [game.id]: String(error) })))}>{record.source}</button>}
-          <span className="text-xs text-neutral-500">Checked {record.checked_at}</span>
-        </div>)}
-        {!records[game.id]?.length && <p className="text-xs text-neutral-400">Linux / Proton · Unknown</p>}
-        {game.platform === 'Steam' ? <button disabled={!isTauri() || loading.includes(game.id)} onClick={() => void refresh(game.id)}
-          className="rounded-lg border border-neutral-700 px-3 py-1 text-sm text-cyan-300 disabled:opacity-50">
-          {loading.includes(game.id) ? 'Checking…' : 'Refresh from ProtonDB'}
-        </button> : <p className="text-xs text-neutral-500">No verified Steam ID for a ProtonDB lookup.</p>}
-        {errors[game.id] && <p role="alert" className="text-sm text-rose-300">{errors[game.id]}</p>}
-      </article>)}
-      {!games.length && <p className="text-neutral-400">No games in the local library yet.</p>}
+  const steamCount = games.filter(g => g.platform === 'Steam').length;
+  const checkedCount = games.filter(g => (records[g.id]?.length ?? 0) > 0).length;
+
+  return (
+    <div className="gcc-content-page gcc-compatibility-page">
+      <header className="gcc-page-header">
+        <h2>Cross-OS Compatibility Matrix</h2>
+        <p>Check community-reported Linux / Proton compatibility through ProtonDB for Steam games in your library.</p>
+      </header>
+
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="gcc-metric-tile">
+          <span className="gcc-metric-label"><Gamepad2 size={14} className="text-emerald-400" /> Library titles</span>
+          <strong className="gcc-metric-value">{games.length}</strong>
+        </div>
+        <div className="gcc-metric-tile">
+          <span className="gcc-metric-label"><ShieldCheck size={14} className="text-emerald-400" /> Steam eligible</span>
+          <strong className="gcc-metric-value">{steamCount}</strong>
+        </div>
+        <div className="gcc-metric-tile">
+          <span className="gcc-metric-label"><ShieldQuestion size={14} className="text-amber-300" /> ProtonDB checked</span>
+          <strong className="gcc-metric-value">{checkedCount}</strong>
+        </div>
+      </section>
+
+      {!games.length ? (
+        <div className="gcc-empty">
+          <ShieldCheck size={28} className="text-neutral-500" />
+          <h4>No games in your local library yet</h4>
+          <p>Scan or add a game in the Game Launcher to inspect Windows and Linux compatibility reports.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {games.map(game => {
+            const gameRecords = records[game.id] ?? [];
+            const isChecking = loading.includes(game.id);
+            return (
+              <article key={game.id} className="gcc-card flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="truncate text-base font-bold text-neutral-100">{game.title}</h4>
+                    <span className="gcc-pill">{game.platform}</span>
+                    <span className={`gcc-pill ${game.is_installed ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
+                      Windows · {game.is_installed ? 'Installed' : 'Not installed'}
+                    </span>
+                  </div>
+
+                  {gameRecords.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {gameRecords.map(record => (
+                        <div key={record.platform + record.source} className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className={statusPillClass(record.status)}>
+                            {record.platform} · {record.status}
+                          </span>
+                          {record.source_url && (
+                            <button
+                              className="inline-flex items-center gap-1 text-emerald-300 hover:underline"
+                              onClick={() => void openUrl(record.source_url!).catch(error => setErrors(current => ({ ...current, [game.id]: String(error) })))}
+                            >
+                              {record.source} <ExternalLink size={12} />
+                            </button>
+                          )}
+                          <span className="text-neutral-500">Checked {record.checked_at}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="gcc-pill gcc-pill-slate">Linux / Proton · Unknown</span>
+                      {game.platform !== 'Steam' && (
+                        <span className="text-neutral-500">No verified Steam ID for a ProtonDB lookup.</span>
+                      )}
+                    </div>
+                  )}
+
+                  {errors[game.id] && <p role="alert" className="gcc-alert gcc-alert-err">{errors[game.id]}</p>}
+                </div>
+
+                {game.platform === 'Steam' && (
+                  <button
+                    disabled={!isTauri() || isChecking}
+                    onClick={() => void refresh(game.id)}
+                    className="gcc-btn shrink-0"
+                  >
+                    <RefreshCw size={14} className={isChecking ? 'animate-spin' : ''} />
+                    {isChecking ? 'Checking…' : 'Check ProtonDB'}
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <p className="text-xs text-neutral-500">
+        Refreshing sends the Steam App ID to ProtonDB. Community ratings vary by hardware, game updates, and anti-cheat support.
+      </p>
     </div>
-    <p className="text-xs text-neutral-500">Refreshing sends the Steam app ID to ProtonDB. Community ratings can vary by hardware, game version and anti-cheat support.</p>
-  </div>;
+  );
 }

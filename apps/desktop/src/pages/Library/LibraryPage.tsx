@@ -1,11 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { FilePlus2, Gamepad2, Heart, Library, Play, RefreshCw, Search, X } from 'lucide-react';
 import { useGameStore } from '../../stores/useGameStore';
 import { tauriBridge } from '../../services/tauriBridge';
-import { Game, Platform } from '../../types/game';
+import { Game, GameCollection, Platform } from '../../types/game';
 import { HeroicLauncherStatus } from '../../services/tauriBridge';
 import { describeLaunchOutcome, filterGames } from '../../services/libraryModel.mjs';
+import type { LibrarySort } from '../../services/libraryModel.mjs';
+import { CollectionManager } from './CollectionManager';
+import { Artwork } from '../../components/Artwork';
+import { gameCoverUrl } from '../../services/artwork';
+import { ensureAutomaticMetadata, refreshMetadata } from '../../services/metadataRefresh';
+import { displayFontForGame } from '../../services/adaptiveTypography';
+import { useAppearanceStore } from '../../stores/useAppearanceStore';
 
 const platforms: Platform[] = ['Steam', 'Epic', 'Gog', 'Heroic', 'Manual'];
 const platformLabel = (platform: Platform) => platform === 'Gog' ? 'GOG' : platform;
@@ -24,21 +31,17 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSave
   onCoverSaved?: () => Promise<void>;
   onProfile: () => void;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
+  const typography = useAppearanceStore(s => s.typography);
   const [editingCover, setEditingCover] = useState(false);
   const [coverUrl, setCoverUrl] = useState('');
   const [coverError, setCoverError] = useState('');
-  const steamId = game.platform === 'Steam' ? game.provider_game_id.external_id : undefined;
-  const art = game.metadata?.cover_art?.startsWith('https://') ? game.metadata.cover_art
-    : steamId ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/header.jpg` : undefined;
+  const art = gameCoverUrl(game);
   const launchUnavailable = !game.is_installed || game.launch_action.kind === 'unsupported';
-  useEffect(() => { setImageFailed(false); }, [art]);
   async function saveCover(event: React.FormEvent) {
     event.preventDefault();
     try {
       setCoverError('');
       await invoke('set_game_cover', { id: game.id, url: coverUrl });
-      setImageFailed(false);
       setEditingCover(false);
       await onCoverSaved?.();
     } catch (e) { setCoverError(String(e)); }
@@ -47,8 +50,8 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSave
     <article className="group overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900/80 transition hover:border-cyan-700/70">
       <div className="relative flex aspect-[16/8] items-center justify-center overflow-hidden bg-gradient-to-br from-slate-800 via-neutral-900 to-cyan-950">
         <Gamepad2 aria-hidden="true" className="h-12 w-12 text-cyan-300/25" />
-        {art && !imageFailed && (
-          <img src={art} alt="" onError={() => setImageFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
+        {art && (
+          <Artwork src={art} className="absolute inset-0 h-full w-full object-cover" />
         )}
         <span className="absolute bottom-3 left-3 rounded-md border border-white/15 bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">
           {game.launcher === 'Heroic' ? `Heroic · ${platformLabel(game.platform)}` : platformLabel(game.platform)}
@@ -64,7 +67,7 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSave
       </div>
       <div className="flex items-center justify-between gap-3 p-4">
         <div className="min-w-0">
-          <h3 className="truncate text-base font-bold text-white" title={game.title}>{game.title}</h3>
+          <h3 className="gcc-game-display truncate text-base font-bold text-white" style={{ fontFamily: displayFontForGame(game, typography) }} title={game.title}>{game.title}</h3>
           <p className="mt-1 text-xs text-neutral-400">{game.is_installed ? 'Installed' : 'Install not detected'} · {platformLabel(game.platform)}{game.launcher === 'Heroic' ? ' via Heroic' : ''}</p>
         </div>
         <button
@@ -81,16 +84,22 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSave
           {launching ? 'Opening' : game.is_installed ? 'Play' : 'Not installed'}
         </button>
       </div>
-      <div className="px-4 pb-3"><button type="button" onClick={onProfile} className="text-xs text-cyan-300 underline">Game profile</button></div>
-      {tauriBridge.isDesktop && game.platform !== 'Steam' && <div className="px-4 pb-3">
-        <button type="button" onClick={() => setEditingCover(!editingCover)} className="text-xs text-neutral-400 underline">Edit cover</button>
-        {editingCover && <form onSubmit={saveCover} className="mt-2 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 px-4 py-2.5">
+        <button type="button" onClick={onProfile} className="text-xs font-medium text-emerald-300 hover:underline">Game details</button>
+        {tauriBridge.isDesktop && (
+          <button type="button" onClick={() => setEditingCover(!editingCover)} className="text-xs text-neutral-400 hover:text-white hover:underline">
+            {editingCover ? 'Close cover' : 'Edit cover'}
+          </button>
+        )}
+      </div>
+      {tauriBridge.isDesktop && editingCover && (
+        <form onSubmit={saveCover} className="space-y-2 border-t border-neutral-800/80 px-4 pb-3 pt-2.5">
           <input aria-label="HTTPS cover image URL" type="url" required value={coverUrl} onChange={e => setCoverUrl(e.target.value)}
-            placeholder="https://…" className="w-full rounded bg-neutral-950 p-2 text-sm" />
-          <button className="rounded border border-emerald-700 px-3 py-1 text-sm">Save cover</button>
-          {coverError && <p role="alert" className="text-xs text-rose-300">{coverError}</p>}
-        </form>}
-      </div>}
+            placeholder="https://…" className="gcc-control text-xs" />
+          <button className="gcc-btn py-1.5 text-xs">Save cover</button>
+          {coverError && <p role="alert" className="gcc-alert gcc-alert-err">{coverError}</p>}
+        </form>
+      )}
     </article>
   );
 }
@@ -103,11 +112,54 @@ export const LibraryPage: React.FC = () => {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [launching, setLaunching] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
-  const [sort, setSort] = useState<'az' | 'za'>('az');
+  const [sort, setSort] = useState<LibrarySort>('az');
+  const [installation, setInstallation] = useState<'all' | 'installed' | 'uninstalled'>('all');
+  const [genre, setGenre] = useState('All');
+  const [collections, setCollections] = useState<GameCollection[]>([]);
+  const [collectionId, setCollectionId] = useState<number | null>(null);
+  const [managingCollections, setManagingCollections] = useState(false);
+  const [collectionError, setCollectionError] = useState('');
   const [heroicStatus, setHeroicStatus] = useState<HeroicLauncherStatus | null>(null);
   const [heroicBusy, setHeroicBusy] = useState(false);
   const [heroicMessage, setHeroicMessage] = useState('');
   const [importing, setImporting] = useState(false);
+  const [metadataBusy, setMetadataBusy] = useState(false);
+  const [metadataMessage, setMetadataMessage] = useState('');
+
+  const loadCollections = useCallback(async () => {
+    try {
+      const next = await invoke<GameCollection[]>('list_game_collections');
+      setCollections(next); setCollectionError('');
+      setCollectionId(current => current !== null && !next.some(c => c.id === current) ? null : current);
+    } catch (error) { setCollectionError(String(error)); throw error; }
+  }, []);
+  useEffect(() => {
+    if (tauriBridge.isDesktop) void loadCollections().catch(() => {});
+  }, [loadCollections]);
+
+  const hasGames = games.length > 0;
+  useEffect(() => {
+    if (!tauriBridge.isDesktop || !hasGames) return;
+    let active = true;
+    setMetadataBusy(true);
+    void ensureAutomaticMetadata().then(result => {
+      if (active && result.error) setMetadataMessage(`Metadata refresh incomplete: ${result.error}`);
+    }).catch(error => { if (active) setMetadataMessage(String(error)); })
+      .finally(() => { if (active) setMetadataBusy(false); });
+    return () => { active = false; };
+  }, [hasGames]);
+
+  async function retryMetadata() {
+    setMetadataBusy(true);
+    setMetadataMessage('');
+    try {
+      const result = await refreshMetadata();
+      await loadGames();
+      setMetadataMessage(result.error ? `Metadata refresh incomplete: ${result.error}`
+        : `Updated ${result.updated} Steam records and ${result.artwork_updated} artwork records.`);
+    } catch (error) { setMetadataMessage(String(error)); }
+    finally { setMetadataBusy(false); }
+  }
 
   useEffect(() => {
     if (tauriBridge.isDesktop) {
@@ -117,10 +169,12 @@ export const LibraryPage: React.FC = () => {
   }, []);
 
   const unverifiedSteamEntries = games.filter(isUnverifiedSteamConfigEntry);
+  const genres = useMemo(() => [...new Set(games.flatMap(g => g.metadata?.genres ?? []))].sort(), [games]);
+  const collectionIds = collectionId === null ? null : collections.find(c => c.id === collectionId)?.game_ids ?? [];
   const visible = useMemo(() => filterGames(
     games.filter(game => !isUnverifiedSteamConfigEntry(game)),
-    { platform, favoritesOnly, query, sort },
-  ), [games, platform, favoritesOnly, query, sort]);
+    { platform, favoritesOnly, query, sort, installation, genre, collectionIds, sessions },
+  ), [games, platform, favoritesOnly, query, sort, installation, genre, collectionIds, sessions]);
   const installedVisible = visible.filter(game => game.is_installed);
   const notInstalledVisible = visible.filter(game => !game.is_installed);
 
@@ -222,13 +276,38 @@ export const LibraryPage: React.FC = () => {
             className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold ${favoritesOnly ? 'border-pink-500/50 bg-pink-950/40 text-pink-300' : 'border-neutral-800 bg-neutral-900 text-neutral-300'}`}>
             <Heart className="h-4 w-4" /> Favorites
           </button>
-          <button onClick={() => void refreshGames()} disabled={isLoading} className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm font-semibold text-neutral-300 hover:text-white disabled:opacity-50">
+          <button onClick={() => void refreshGames().then(() => { if (tauriBridge.isDesktop) void refreshMetadata().then(() => loadGames()).catch(error => setMetadataMessage(String(error))); })} disabled={isLoading} className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm font-semibold text-neutral-300 hover:text-white disabled:opacity-50">
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} /> Rescan
           </button>
+          {tauriBridge.isDesktop && <button onClick={() => void retryMetadata()} disabled={metadataBusy}
+            className="rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm text-neutral-300 disabled:opacity-50">
+            {metadataBusy ? 'Updating details…' : 'Update details'}
+          </button>}
           <button onClick={() => void importGame()} disabled={importing || !tauriBridge.isDesktop} title={!tauriBridge.isDesktop ? 'Manual import is available in the desktop app' : undefined}
             className="flex items-center gap-2 rounded-xl border border-cyan-800/70 bg-cyan-950/30 px-3 py-2.5 text-sm font-semibold text-cyan-200 hover:bg-cyan-900/40 disabled:cursor-not-allowed disabled:opacity-50">
             <FilePlus2 className="h-4 w-4" /> {importing ? 'Importing…' : 'Add game'}
           </button>
+        </div>
+        {metadataMessage && <p role="status" className="text-sm text-amber-300">{metadataMessage}</p>}
+        {collectionError && <p role="alert" className="text-sm text-amber-300">Collections unavailable · {collectionError}</p>}
+        {managingCollections && <CollectionManager games={games} collections={collections} onChanged={loadCollections}
+          onClose={() => setManagingCollections(false)} />}
+        <div className="flex flex-wrap gap-3">
+          <select aria-label="Collection" value={collectionId ?? ''} onChange={e => setCollectionId(e.target.value ? Number(e.target.value) : null)}
+            className="rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-sm text-neutral-300">
+            <option value="">All collections</option>
+            {collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          {tauriBridge.isDesktop && <button onClick={() => setManagingCollections(!managingCollections)}
+            className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300">Manage collections</button>}
+          <select aria-label="Installation status" value={installation} onChange={e => setInstallation(e.target.value as typeof installation)}
+            className="rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-sm text-neutral-300">
+            <option value="all">All installation states</option><option value="installed">Installed</option><option value="uninstalled">Not installed</option>
+          </select>
+          <select aria-label="Genre" value={genre} onChange={e => setGenre(e.target.value)}
+            className="rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-sm text-neutral-300">
+            <option value="All">All genres</option>{genres.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2" aria-label="Filter by store">
@@ -239,9 +318,10 @@ export const LibraryPage: React.FC = () => {
               </button>
             ))}
           </div>
-          <select aria-label="Sort games" value={sort} onChange={event => setSort(event.target.value as 'az' | 'za')}
+          <select aria-label="Sort games" value={sort} onChange={event => setSort(event.target.value as LibrarySort)}
             className="rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-xs text-neutral-300">
             <option value="az">Title A–Z</option><option value="za">Title Z–A</option>
+            <option value="recent">Recently played</option><option value="playtime">Most played</option>
           </select>
         </div>
       </section>
@@ -271,7 +351,7 @@ export const LibraryPage: React.FC = () => {
           <Gamepad2 className="mx-auto mb-3 h-8 w-8 text-neutral-500" />
           <h3 className="font-semibold text-white">{games.length ? 'No matching games' : 'No installed games found'}</h3>
           <p className="mt-2 text-sm text-neutral-400">{games.length ? 'Try another search or store filter.' : 'Install a game with Steam, Epic or Heroic, then rescan.'}</p>
-          {games.length > 0 && <button onClick={() => { setQuery(''); setPlatform('All'); setFavoritesOnly(false); }} className="mt-4 text-sm font-semibold text-cyan-300">Clear filters</button>}
+          {games.length > 0 && <button onClick={() => { setQuery(''); setPlatform('All'); setFavoritesOnly(false); setInstallation('all'); setGenre('All'); setCollectionId(null); }} className="mt-4 text-sm font-semibold text-cyan-300">Clear filters</button>}
         </div>
       )}
       {sessions.length > 0 && (

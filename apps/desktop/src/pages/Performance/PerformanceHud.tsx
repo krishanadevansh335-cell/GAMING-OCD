@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
+import { Mic, MicOff, Monitor, Save, Volume2, VolumeX } from 'lucide-react';
+import { useRoomStore } from '../../stores/useRoomStore';
 
 interface Frames {
   pid: number | null;
@@ -31,12 +32,7 @@ interface HudStatus {
   platform_note: string;
 }
 
-interface HudVoiceParticipant {
-  id: string;
-  name: string;
-  speaking: boolean | null;
-}
-
+interface HudVoiceParticipant { id: string; name: string; speaking: boolean | null }
 interface HudVoiceState {
   connected: boolean;
   muted: boolean;
@@ -193,6 +189,8 @@ export function HudControls() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  const room = useRoomStore();
+
   useEffect(() => {
     if (!isTauri()) return;
     void invoke<HudStatus>('get_hud_status')
@@ -208,35 +206,44 @@ export function HudControls() {
       .catch(e => setError(String(e)));
   }, []);
 
+  useEffect(() => {
+    if (!isTauri()) return;
+    const payload: HudVoiceState = {
+      connected: room.connected,
+      muted: room.muted,
+      deafened: room.deafened,
+      participants: room.people.map(p => ({ id: p.id, name: p.name, speaking: null })),
+      speaking_supported: false,
+    };
+    void invoke('sync_hud_voice_state', { state: payload }).catch(() => {});
+  }, [room.connected, room.muted, room.deafened, room.people]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    void listen<string>('hud-voice-action', e => {
+      const store = useRoomStore.getState();
+      if (e.payload === 'toggle_mute') store.setMuted(!store.muted);
+      if (e.payload === 'toggle_deafen') store.setDeafened(!store.deafened);
+    }).then(fn => { unlisten = fn; });
+    return () => { unlisten?.(); };
+  }, []);
+
   async function saveConfig() {
-    setError('');
-    setMessage('');
+    setError(''); setMessage('');
     try {
       const next = await invoke<HudStatus>('update_hud_config', {
         config: { corner, scale, opacity, click_through: clickThrough, shortcut },
       });
-      setStatus(next);
-      setOpen(next.open);
-      setMessage(next.shortcut_note);
-    } catch (e) {
-      setError(String(e));
-    }
+      setStatus(next); setOpen(next.open); setMessage(next.shortcut_note);
+    } catch (e) { setError(String(e)); }
   }
 
   async function toggle() {
     try {
-      setError('');
-      setMessage('');
-      const isOpen = await invoke<boolean>('toggle_performance_hud', {
-        corner,
-        scale,
-        opacity,
-        clickThrough,
-      });
-      setOpen(isOpen);
-    } catch (e) {
-      setError(String(e));
-    }
+      setError(''); setMessage('');
+      setOpen(await invoke<boolean>('toggle_performance_hud', { corner, scale, opacity, clickThrough }));
+    } catch (e) { setError(String(e)); }
   }
 
   async function toggleClickThrough() {
@@ -246,61 +253,63 @@ export function HudControls() {
     try {
       setError('');
       await invoke<boolean>('set_hud_click_through', { enabled: nextVal });
-    } catch (e) {
-      setError(String(e));
-    }
+    } catch (e) { setError(String(e)); }
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+    <section className="gcc-card space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-bold text-white">In-game overlay (Performance HUD)</h3>
-        <span className={`rounded-full border px-2.5 py-0.5 text-xs ${open ? 'border-emerald-800 bg-emerald-950/40 text-emerald-300' : 'border-neutral-700 bg-neutral-900 text-neutral-400'}`}>
+        <div>
+          <h3 className="flex items-center gap-2 text-base font-bold text-white">
+            <Monitor size={17} className="text-emerald-400" /> In-game overlay (Performance HUD)
+          </h3>
+          <p className="mt-0.5 text-xs text-neutral-400">
+            Separate transparent desktop window — no DLL injection, hooks, or memory writes. Exclusive fullscreen may hide desktop overlays.
+          </p>
+        </div>
+        <span className={`gcc-pill ${open ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
           {open ? 'Overlay open' : 'Overlay closed'}
         </span>
       </div>
-      <p className="text-sm text-neutral-400">
-        Separate transparent desktop window — no DLL injection, game hooks, or memory writes. Works with borderless and windowed games; <strong>exclusive fullscreen</strong> may hide desktop overlays.
-      </p>
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="text-xs text-neutral-400">
+        <label className="space-y-1 text-xs text-neutral-400">
           Position
-          <select aria-label="HUD position" value={corner} onChange={e => setCorner(e.target.value)} className="mt-1 block w-full rounded bg-neutral-950 p-2 text-sm text-neutral-100">
+          <select aria-label="HUD position" value={corner} onChange={e => setCorner(e.target.value)} className="gcc-control">
             {['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
-        <label className="text-xs text-neutral-400">
+        <label className="space-y-1 text-xs text-neutral-400">
           Size ({scale}%)
-          <select aria-label="HUD size" value={scale} onChange={e => setScale(Number(e.target.value))} className="mt-1 block w-full rounded bg-neutral-950 p-2 text-sm text-neutral-100">
+          <select aria-label="HUD size" value={scale} onChange={e => setScale(Number(e.target.value))} className="gcc-control">
             {[75, 100, 125, 150].map(s => <option key={s} value={s}>{s}%</option>)}
           </select>
         </label>
-        <label className="text-xs text-neutral-400">
+        <label className="space-y-1 text-xs text-neutral-400">
           Opacity ({opacity}%)
-          <input type="range" min={30} max={100} value={opacity} onChange={e => setOpacity(Number(e.target.value))} className="mt-2 block w-full" />
+          <input type="range" min={30} max={100} value={opacity} onChange={e => setOpacity(Number(e.target.value))} className="mt-2.5 block w-full accent-emerald-400" />
         </label>
-        <label className="text-xs text-neutral-400">
+        <label className="space-y-1 text-xs text-neutral-400">
           Global toggle shortcut
-          <input value={shortcut} onChange={e => setShortcut(e.target.value)} placeholder="Ctrl+Shift+F10" className="mt-1 block w-full rounded bg-neutral-950 p-2 text-sm text-neutral-100" />
+          <input value={shortcut} onChange={e => setShortcut(e.target.value)} placeholder="Ctrl+Shift+F10" className="gcc-control font-mono" />
         </label>
       </div>
+
       <div className="flex flex-wrap items-center gap-2">
-        <button disabled={!isTauri()} onClick={() => void toggle()} className="rounded-lg bg-cyan-400 px-3 py-2 text-xs font-bold text-neutral-950 disabled:opacity-40">
+        <button disabled={!isTauri()} onClick={() => void toggle()} className={`gcc-btn ${open ? 'gcc-btn-danger' : 'gcc-btn-primary'}`}>
           {open ? 'Close overlay' : 'Open overlay'}
         </button>
-        <button disabled={!isTauri()} onClick={() => void saveConfig()} className="rounded-lg border border-cyan-700 px-3 py-2 text-xs text-cyan-300 disabled:opacity-40">
-          Save settings &amp; hotkey
+        <button disabled={!isTauri()} onClick={() => void saveConfig()} className="gcc-btn">
+          <Save size={14} /> Save settings &amp; hotkey
         </button>
-        <button disabled={!isTauri()} onClick={() => void toggleClickThrough()} className="rounded-lg border border-neutral-700 px-3 py-2 text-xs text-neutral-200 disabled:opacity-40">
+        <button disabled={!isTauri()} onClick={() => void toggleClickThrough()} className="gcc-btn">
           {clickThrough ? 'Switch to interactive' : 'Switch to click-through'}
         </button>
       </div>
+
       {status?.shortcut_note && <p className="text-xs text-neutral-500">{status.shortcut_note}</p>}
-      <p className="text-xs text-neutral-500">
-        Voice mute/deafen controls sync with the active room while interactive mode is on. Live speaking detection is pending exposure from the voice engine.
-      </p>
-      {message && <p role="status" className="text-xs text-emerald-300">{message}</p>}
-      {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
+      {message && <p role="status" className="gcc-alert gcc-alert-ok">{message}</p>}
+      {error && <p role="alert" className="gcc-alert gcc-alert-err">{error}</p>}
     </section>
   );
 }

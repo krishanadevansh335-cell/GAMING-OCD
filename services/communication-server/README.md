@@ -31,7 +31,19 @@ cargo test -p gcc-communication -p communication-server
 curl http://127.0.0.1:47832/v1/health
 ```
 
-To run the registration/login/profile/logout round-trip test against an isolated PostgreSQL database, set `TEST_DATABASE_URL` to that database and run `cargo test -p communication-server registration_login_profile_and_logout_round_trip`. The test creates and removes one uniquely named user. Without `TEST_DATABASE_URL`, that DB-backed test reports a skip; the other server tests do not require PostgreSQL.
+Database integration tests are ignored by default. Set `TEST_DATABASE_URL` to an isolated PostgreSQL database and run all of them with
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgres://gcc:gcc_local_dev@127.0.0.1:54329/gcc_communication'
+cargo test -p communication-server -- --ignored
+```
+
+These tests cover account sessions, two-client messaging, party invitations,
+single-use links, and account-scoped Steam confirmation. The Steam test seeds
+a verified callback result and does not contact Steam. Live OpenID and friend
+API verification still require a real Steam account and server configuration.
+The Communication PostgreSQL GitHub Actions workflow runs the same tests
+against an isolated PostgreSQL service.
 
 The two-client community/WebSocket integration test also needs an isolated PostgreSQL database:
 

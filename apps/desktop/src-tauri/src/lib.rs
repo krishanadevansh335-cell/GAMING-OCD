@@ -4,8 +4,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            commands::artwork::get_cached_artwork,
             commands::system::get_system_summary,
             commands::games::list_games,
+            commands::games::list_game_collections,
+            commands::games::save_game_collection,
+            commands::games::delete_game_collection,
+            commands::games::refresh_steam_metadata,
             commands::games::initialize_library,
             commands::games::refresh_library,
             commands::games::get_game_sessions,
@@ -16,6 +21,7 @@ pub fn run() {
             commands::games::set_game_favorite,
             commands::games::set_game_cover,
             commands::profiles::get_game_profile,
+            commands::profiles::get_game_benchmarks,
             commands::profiles::save_game_profile,
             commands::games::migrate_legacy_favorites,
             commands::games::import_manual_game,
@@ -62,6 +68,8 @@ pub fn run() {
             commands::streaming::get_obs_status,
             commands::streaming::open_obs,
             commands::streaming::obs_overview,
+            commands::streaming::get_obs_connection,
+            commands::streaming::save_obs_connection,
             commands::streaming::save_obs_password,
             commands::streaming::clear_obs_password,
             commands::streaming::has_obs_password,
@@ -97,6 +105,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 commands::hud::cleanup_hud();
                 commands::frames::stop_active_capture();
+                commands::recording::flush_all_recordings();
                 if let Err(error) = commands::presets::restore_active_preset_if_any() {
                     eprintln!("GCC could not restore Game Mode preset on exit: {error}");
                 }

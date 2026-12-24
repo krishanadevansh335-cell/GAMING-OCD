@@ -7,7 +7,14 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 use std::path::Path;
 
-const CURRENT_SCHEMA_VERSION: i64 = 4;
+const CURRENT_SCHEMA_VERSION: i64 = 5;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GameCollection {
+    pub id: i64,
+    pub name: String,
+    pub game_ids: Vec<String>,
+}
 
 /// SQLite is the source of truth for GCC-owned game state. Provider IDs remain
 /// separate so a game can have multiple store identities without conflating them.
@@ -321,12 +328,110 @@ impl LocalDatabase {
             version = 4;
         }
 
+        if version < 5 {
+            let transaction = connection.transaction().map_err(database_error)?;
+            transaction.execute_batch(
+                "CREATE TABLE game_collections (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL COLLATE NOCASE UNIQUE
+                 );
+                 CREATE TABLE collection_games (
+                    collection_id INTEGER NOT NULL REFERENCES game_collections(id) ON DELETE CASCADE,
+                    gcc_id TEXT NOT NULL REFERENCES games(gcc_id) ON DELETE CASCADE,
+                    PRIMARY KEY(collection_id, gcc_id)
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (5);"
+            ).map_err(database_error)?;
+            transaction.commit().map_err(database_error)?;
+            version = 5;
+        }
+
         if version != CURRENT_SCHEMA_VERSION {
             return Err(GccError::Database(format!(
                 "Unsupported database schema version {version}; expected {CURRENT_SCHEMA_VERSION}"
             )));
         }
         Ok(Self { connection })
+    }
+
+    pub fn list_collections(&self) -> Result<Vec<GameCollection>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, name FROM game_collections ORDER BY name COLLATE NOCASE")
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(database_error)?;
+        let mut collections = Vec::new();
+        for row in rows {
+            let (id, name) = row.map_err(database_error)?;
+            let mut members = self
+                .connection
+                .prepare(
+                    "SELECT gcc_id FROM collection_games WHERE collection_id=?1 ORDER BY gcc_id",
+                )
+                .map_err(database_error)?;
+            let game_ids = members
+                .query_map([id], |row| row.get::<_, String>(0))
+                .map_err(database_error)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(database_error)?;
+            collections.push(GameCollection { id, name, game_ids });
+        }
+        Ok(collections)
+    }
+
+    pub fn save_collection(&self, id: Option<i64>, name: &str, game_ids: &[String]) -> Result<i64> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
+            return Err(GccError::Database(
+                "Collection names must contain 1–80 printable characters.".into(),
+            ));
+        }
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(database_error)?;
+        let id = if let Some(id) = id {
+            let changed = tx
+                .execute(
+                    "UPDATE game_collections SET name=?1 WHERE id=?2",
+                    params![name, id],
+                )
+                .map_err(database_error)?;
+            if changed == 0 {
+                return Err(GccError::Database("Collection not found.".into()));
+            }
+            id
+        } else {
+            tx.execute("INSERT INTO game_collections(name) VALUES (?1)", [name])
+                .map_err(database_error)?;
+            tx.last_insert_rowid()
+        };
+        tx.execute("DELETE FROM collection_games WHERE collection_id=?1", [id])
+            .map_err(database_error)?;
+        for game_id in game_ids.iter().collect::<HashSet<_>>() {
+            tx.execute(
+                "INSERT INTO collection_games(collection_id,gcc_id) VALUES (?1,?2)",
+                params![id, game_id],
+            )
+            .map_err(database_error)?;
+        }
+        tx.commit().map_err(database_error)?;
+        Ok(id)
+    }
+
+    pub fn delete_collection(&self, id: i64) -> Result<()> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM game_collections WHERE id=?1", [id])
+            .map_err(database_error)?;
+        if changed == 0 {
+            return Err(GccError::Database("Collection not found.".into()));
+        }
+        Ok(())
     }
 
     /// Upserts a complete provider snapshot atomically and marks only providers
@@ -636,6 +741,49 @@ impl LocalDatabase {
         transaction.commit().map_err(database_error)
     }
 
+    pub fn save_enriched_metadata(
+        &self,
+        game_id: &GameId,
+        incoming: gcc_core::GameMetadata,
+    ) -> Result<()> {
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(database_error)?;
+        let stored: String = tx
+            .query_row(
+                "SELECT metadata_json FROM games WHERE gcc_id=?1",
+                [game_id.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        let old: gcc_core::GameMetadata = serde_json::from_str(&stored).map_err(GccError::from)?;
+        let metadata = gcc_core::GameMetadata {
+            cover_art: old.cover_art.or(incoming.cover_art),
+            background_art: old.background_art.or(incoming.background_art),
+            icon_art: old.icon_art.or(incoming.icon_art),
+            description: incoming.description.or(old.description),
+            developer: incoming.developer.or(old.developer),
+            publisher: incoming.publisher.or(old.publisher),
+            release_date: incoming.release_date.or(old.release_date),
+            genres: if incoming.genres.is_empty() {
+                old.genres
+            } else {
+                incoming.genres
+            },
+            source: incoming.source.or(old.source),
+            source_url: incoming.source_url.or(old.source_url),
+            updated_at: incoming.updated_at.or(old.updated_at),
+        };
+        let json = serde_json::to_string(&metadata).map_err(GccError::from)?;
+        tx.execute(
+            "UPDATE games SET metadata_json=?1,updated_at=CURRENT_TIMESTAMP WHERE gcc_id=?2",
+            params![json, game_id.to_string()],
+        )
+        .map_err(database_error)?;
+        tx.commit().map_err(database_error)
+    }
+
     pub fn set_cover_art(&self, game_id: &GameId, url: &str) -> Result<()> {
         let transaction = self
             .connection
@@ -772,16 +920,24 @@ impl LocalDatabase {
     }
 
     pub fn benchmark_history(&self) -> Result<Vec<serde_json::Value>> {
+        self.game_benchmark_history(None)
+    }
+
+    pub fn game_benchmark_history(
+        &self,
+        game_id: Option<&GameId>,
+    ) -> Result<Vec<serde_json::Value>> {
         let mut statement = self
             .connection
             .prepare(
                 "SELECT b.session_id, g.gcc_id, g.title, b.created_at, b.metrics_json
              FROM performance_benchmarks b JOIN session_records s ON s.id = b.session_id
-             JOIN games g ON g.id = s.game_id ORDER BY b.created_at DESC LIMIT 100",
+             JOIN games g ON g.id = s.game_id WHERE (?1 IS NULL OR g.gcc_id = ?1)
+             ORDER BY b.created_at DESC LIMIT 100",
             )
             .map_err(database_error)?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map([game_id.map(ToString::to_string)], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -938,6 +1094,7 @@ fn sync_game(transaction: &Transaction<'_>, game: &GameEntry) -> Result<()> {
         // Preserve a cover selected by the user across provider rescans.
         metadata.cover_art = old.cover_art.or(metadata.cover_art);
         metadata.background_art = metadata.background_art.or(old.background_art);
+        metadata.icon_art = metadata.icon_art.or(old.icon_art);
         metadata.description = metadata.description.or(old.description);
         metadata.developer = metadata.developer.or(old.developer);
         metadata.publisher = metadata.publisher.or(old.publisher);
@@ -1332,6 +1489,61 @@ mod tests {
     }
 
     #[test]
+    fn enrichment_preserves_custom_cover_and_survives_rescan() {
+        let mut db = LocalDatabase::new();
+        let entry = game("Example", "42");
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam])
+            .unwrap();
+        db.set_cover_art(&entry.id, "https://example.com/custom.jpg")
+            .unwrap();
+        db.save_enriched_metadata(
+            &entry.id,
+            GameMetadata {
+                cover_art: Some("https://example.com/store.jpg".into()),
+                description: Some("Store description".into()),
+                genres: vec!["Action".into()],
+                source: Some("Steam Store".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        db.sync_discovered_games(&[entry], &[ProviderId::Steam])
+            .unwrap();
+        let metadata = &db.get_all_games().unwrap()[0].metadata;
+        assert_eq!(
+            metadata.cover_art.as_deref(),
+            Some("https://example.com/custom.jpg")
+        );
+        assert_eq!(metadata.description.as_deref(), Some("Store description"));
+        assert_eq!(metadata.genres, vec!["Action"]);
+    }
+
+    #[test]
+    fn collections_persist_members_and_roll_back_invalid_updates() {
+        let mut db = LocalDatabase::new();
+        let a = game("A", "1");
+        let b = game("B", "2");
+        db.sync_discovered_games(&[a.clone(), b.clone()], &[ProviderId::Steam])
+            .unwrap();
+        let id = db
+            .save_collection(None, " Favorites ", &[a.id.to_string(), a.id.to_string()])
+            .unwrap();
+        assert_eq!(db.list_collections().unwrap()[0].game_ids.len(), 1);
+        assert!(db
+            .save_collection(Some(id), "Changed", &["missing".into()])
+            .is_err());
+        let saved = db.list_collections().unwrap();
+        assert_eq!(saved[0].name, "Favorites");
+        assert_eq!(saved[0].game_ids, vec![a.id.to_string()]);
+        db.save_collection(Some(id), "Co-op", &[a.id.to_string(), b.id.to_string()])
+            .unwrap();
+        assert_eq!(db.list_collections().unwrap()[0].game_ids.len(), 2);
+        assert!(db.save_collection(None, "co-op", &[]).is_err());
+        db.delete_collection(id).unwrap();
+        assert!(db.list_collections().unwrap().is_empty());
+    }
+
+    #[test]
     fn fresh_database_creates_the_full_milestone_a_schema() {
         let db = LocalDatabase::open_in_memory().unwrap();
         for table in [
@@ -1380,6 +1592,16 @@ mod tests {
             .unwrap();
         let history = db.benchmark_history().unwrap();
         assert_eq!(history.len(), 1);
+        assert_eq!(
+            db.game_benchmark_history(Some(&session.game_id))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(db
+            .game_benchmark_history(Some(&GameId::new()))
+            .unwrap()
+            .is_empty());
         assert_eq!(history[0]["title"], "Benchmark fixture");
         assert_eq!(history[0]["metrics"]["average_fps"], 60.0);
         assert!(db

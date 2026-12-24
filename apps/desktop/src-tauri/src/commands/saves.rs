@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn retention_prunes_oldest_regular_but_keeps_safety_backups() {
         let root = temp_dir("retention");
-        let mut make_rec = |id: &str, ts: u64, reason: &str| {
+        let make_rec = |id: &str, ts: u64, reason: &str| {
             let p = root.join(format!("{id}.gz"));
             fs::write(&p, b"x").unwrap();
             SaveBackupRecord {
