@@ -1,0 +1,13 @@
+{
+  "name": "gcc-voice-token-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "livekit-server-sdk": "^2.13.3"
+  }
+}

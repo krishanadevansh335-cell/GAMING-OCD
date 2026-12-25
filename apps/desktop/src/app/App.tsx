@@ -6,6 +6,7 @@ import { LibraryPage } from '../pages/Library/LibraryPage';
 import { CompatibilityPage } from '../pages/Compatibility/CompatibilityPage';
 import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
+import { useVoiceRoom } from '../features/voice/useVoiceRoom';
 import { StreamingPage } from '../pages/Streaming/StreamingPage';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
 import { isTauri } from '@tauri-apps/api/core';
@@ -17,6 +18,7 @@ import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { UpdatePrompt } from '../components/common/UpdatePrompt';
 import { useUpdaterStore } from '../store/useUpdaterStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
+import { useVoiceRoom } from '../features/voice/useVoiceRoom';
 import { DiscoverPage } from '../pages/Discover';
 import { SocialPage } from '../pages/Social';
 import { DownloadsPage } from '../pages/Downloads';
@@ -26,6 +28,10 @@ import { CapturePage } from '../pages/Capture';
 export const App: React.FC = () => {
   const [accountGateOpen, setAccountGateOpen] = useState(false);
   const { activeTab, loadGames } = useGameStore();
+  const voice = useVoiceRoom();
+  const [voiceRoomName, setVoiceRoomName] = useState('voice-duo');
+  const voice = useVoiceRoom();
+  const [voiceRoomName, setVoiceRoomName] = useState('voice-duo');
   const account = useCommunicationStore(s => s.profile);
   const restoreAccount = useCommunicationStore(s => s.restore);
   const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
@@ -88,7 +94,7 @@ export const App: React.FC = () => {
       case 'performance':
         return <PerformancePage />;
       case 'audio':
-        return <><AudioStudioPage /><AudioPage /></>;
+        return <><AudioStudioPage /><AudioPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
       case 'streaming':
         return <StreamingPage />;
       case 'settings':

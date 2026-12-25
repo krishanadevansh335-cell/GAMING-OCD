@@ -43,6 +43,17 @@ pub fn run() {
             commands::audio::get_mumble_status,
             commands::audio::launch_mumble,
             commands::audio::list_audio_devices,
+            #[cfg(windows)]
+            commands::screen_capture::list_native_poc_windows,
+            #[cfg(windows)]
+            commands::screen_capture::start_native_poc_capture,
+            #[cfg(windows)]
+            commands::screen_capture::stop_native_poc_capture,
+            #[cfg(windows)]
+            commands::screen_capture::native_poc_capture_stats,
+            commands::loopback_poc::loopback_start,
+            commands::loopback_poc::loopback_read,
+            commands::loopback_poc::loopback_stop,
             commands::communication::communication_register,
             commands::communication::communication_login,
             commands::communication::communication_logout,
