@@ -43,6 +43,20 @@ impl LauncherService {
     where
         F: FnOnce(&str) -> std::result::Result<(), String>,
     {
+        self.launch_with_context(game, request, handoff, ensure_steam_launch_context)
+    }
+
+    fn launch_with_context<F, C>(
+        &self,
+        game: &GameEntry,
+        request: &LaunchRequest,
+        handoff: F,
+        check_steam_context: C,
+    ) -> Result<LaunchExecution>
+    where
+        F: FnOnce(&str) -> std::result::Result<(), String>,
+        C: FnOnce() -> Result<()>,
+    {
         if request.game_id != game.id {
             return Err(GccError::Launch(
                 "Launch request game identity does not match the selected game.".into(),
@@ -91,6 +105,9 @@ impl LauncherService {
                 Ok(LaunchExecution::Started { outcome, child })
             }
             LaunchAction::StoreUri { uri } => {
+                if game.provider_game_id.provider == ProviderId::Steam {
+                    check_steam_context()?;
+                }
                 if !game.launch_arguments.is_empty() || !request.arguments.is_empty() {
                     return Ok(LaunchExecution::Unsupported(LaunchOutcome::Failed {
                         game_id: game.id.clone(),
@@ -128,6 +145,28 @@ impl LauncherService {
             }
         }
     }
+}
+
+fn ensure_steam_launch_context() -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        let current_integrity = platform_windows::current_process_integrity_rid()
+            .map_err(|error| GccError::Launch(error.to_string()))?;
+        if !steam_launch_context_is_restricted(current_integrity) {
+            return Ok(());
+        }
+
+        return Err(GccError::Launch(
+            "Steam launch blocked because GAMING-OCD is running with a low-integrity Windows token. Steam may inherit this restricted context and fail to access the user's normal registry and files. Close this sandboxed/dev launch and start GAMING-OCD from Windows normally. Administrator rights are not required.".into(),
+        ));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Ok(())
+}
+
+fn steam_launch_context_is_restricted(current_integrity: u32) -> bool {
+    current_integrity < platform_windows::MEDIUM_INTEGRITY_RID
 }
 
 fn validate_arguments(configured: &[String], request: &[String]) -> Result<()> {
@@ -236,10 +275,15 @@ mod tests {
         };
         let mut invoked = false;
         let result = LauncherService::new()
-            .launch(&selected, &request, |uri| {
-                invoked = uri == "steam://rungameid/123";
-                Ok(())
-            })
+            .launch_with_context(
+                &selected,
+                &request,
+                |uri| {
+                    invoked = uri == "steam://rungameid/123";
+                    Ok(())
+                },
+                || Ok(()),
+            )
             .unwrap();
         assert!(invoked);
         assert!(matches!(
@@ -348,8 +392,71 @@ mod tests {
             launch_token: Uuid::new_v4(),
             arguments: vec![],
         };
-        let result = LauncherService::new()
-            .launch(&selected, &request, |_| Err("client unavailable".into()));
+        let result = LauncherService::new().launch_with_context(
+            &selected,
+            &request,
+            |_| Err("client unavailable".into()),
+            || Ok(()),
+        );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn steam_launch_context_requires_a_normal_token_only_to_start_steam() {
+        let medium = platform_windows::MEDIUM_INTEGRITY_RID;
+        assert!(steam_launch_context_is_restricted(medium - 0x1000));
+        assert!(!steam_launch_context_is_restricted(medium));
+        assert!(!steam_launch_context_is_restricted(medium + 0x1000));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn steam_launch_guard_matches_the_current_windows_token() {
+        let current_integrity = platform_windows::current_process_integrity_rid().unwrap();
+        assert_eq!(
+            ensure_steam_launch_context().is_err(),
+            steam_launch_context_is_restricted(current_integrity)
+        );
+    }
+
+    #[test]
+    fn epic_and_heroic_handoffs_do_not_use_the_steam_context_guard() {
+        for (provider, platform, uri) in [
+            (
+                ProviderId::Epic,
+                PlatformId::Epic,
+                "com.epicgames.launcher://apps/ns%3Acatalog%3AGame?action=launch&silent=true",
+            ),
+            (
+                ProviderId::Heroic,
+                PlatformId::Gog,
+                "heroic://launch?appName=game&runner=gog",
+            ),
+        ] {
+            let provider_game_id = ProviderGameId::new(provider, "game");
+            let mut selected = game(LaunchAction::StoreUri { uri: uri.into() });
+            selected.id = GameId::for_provider_game(&provider_game_id);
+            selected.provider_game_id = provider_game_id;
+            selected.platform = platform;
+            selected.launcher = Some(provider.as_str().to_owned());
+            selected.install_directory =
+                Some(std::env::current_dir().unwrap().to_string_lossy().into());
+            selected.launch_arguments.clear();
+            let request = LaunchRequest {
+                game_id: selected.id.clone(),
+                launch_token: Uuid::new_v4(),
+                arguments: vec![],
+            };
+
+            let result = LauncherService::new()
+                .launch_with_context(
+                    &selected,
+                    &request,
+                    |_| Ok(()),
+                    || panic!("non-Steam launch should not query Steam token context"),
+                )
+                .unwrap();
+            assert!(matches!(result, LaunchExecution::HandedOff(_)));
+        }
     }
 }

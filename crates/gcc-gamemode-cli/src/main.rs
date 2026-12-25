@@ -1,12 +1,12 @@
 use gcc_game_mode::{
-    GameModeController, OperationRecord, ProcessPriorityLevel, RecoveryOutcome, SessionJournal,
-    SessionStartOptions, SessionState,
+    GameModeController, OperationRecord, ProcessPriorityLevel, RecoveryOutcome, SafeResumeOutcome,
+    SessionJournal, SessionStartOptions, SessionState,
 };
-use platform_windows::{GameModeConfig, ProcessFreezer};
+use platform_windows::{get_process_creation_time, GameModeConfig, ProcessFreezer};
 use serde::Serialize;
 use std::process::ExitCode;
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 const EXIT_OK: u8 = 0;
 const EXIT_INVALID_ARGS: u8 = 2;
 const EXIT_RUNTIME_ERROR: u8 = 3;
@@ -134,7 +134,7 @@ fn main() -> ExitCode {
                 return fail(
                     EXIT_INVALID_ARGS,
                     "MISSING_GAME_PID",
-                    "Usage: gcc-gamemode start --game-pid <pid> --game-exe <name.exe> [--game-id <id>] [--owner <playnite|cli>] [--priority <normal|above_normal|high>]",
+                    "Usage: gcc-gamemode start --game-pid <pid> --game-exe <name.exe> [--game-id <id>] [--owner <playnite|cli>] [--owner-pid <pid>] [--priority <normal|above_normal|high>]",
                 );
             };
             let Ok(game_pid) = pid_str.parse::<u32>() else {
@@ -149,6 +149,19 @@ fn main() -> ExitCode {
             };
             let game_id = parse_flag_value(&args, "--game-id").unwrap_or_else(|| game_exe.clone());
             let owner = parse_flag_value(&args, "--owner").unwrap_or_else(|| "cli".into());
+            let owner_pid = match parse_flag_value(&args, "--owner-pid") {
+                Some(value) => match value.parse::<u32>() {
+                    Ok(pid) if pid > 0 && get_process_creation_time(pid).is_some() => Some(pid),
+                    _ => {
+                        return fail(
+                            EXIT_INVALID_ARGS,
+                            "INVALID_OWNER_PID",
+                            "owner-pid must identify a running process",
+                        )
+                    }
+                },
+                None => None,
+            };
             let priority = parse_priority(parse_flag_value(&args, "--priority"));
             let no_power = args.iter().any(|a| a == "--no-power");
 
@@ -160,6 +173,7 @@ fn main() -> ExitCode {
                     game_exe,
                     candidate_exes: vec![],
                     owner,
+                    owner_pid,
                     priority,
                     switch_power_plan: !no_power,
                     allow_power_switch_on_battery: false,
@@ -369,8 +383,10 @@ fn main() -> ExitCode {
             }
         }
 
-        "resume" => match GameModeController::stop_active_session() {
-            Ok(RecoveryOutcome::Recovered(journal)) => {
+        // Safe startup recovery: do not roll back a session whose game process
+        // is still running. Use `stop` for an explicit unconditional stop.
+        "resume" => match GameModeController::resume_safely() {
+            Ok(SafeResumeOutcome::Session(RecoveryOutcome::Recovered(journal))) => {
                 let count = journal.suspended_pids.len();
                 emit_json(&ResumeResponse {
                     schema_version: SCHEMA_VERSION,
@@ -381,30 +397,44 @@ fn main() -> ExitCode {
                 });
                 ExitCode::from(EXIT_OK)
             }
-            _ => match ProcessFreezer::recover_previous_session() {
-                Ok(Some(session)) => {
-                    let count = session.suspended_pids.len();
-                    emit_json(&ResumeResponse {
-                        schema_version: SCHEMA_VERSION,
-                        status: "resumed",
-                        session_id: None,
-                        resumed_pids: session.suspended_pids,
-                        resumed_count: count,
-                    });
-                    ExitCode::from(EXIT_OK)
-                }
-                Ok(None) => {
-                    emit_json(&ResumeResponse {
-                        schema_version: SCHEMA_VERSION,
-                        status: "idle",
-                        session_id: None,
-                        resumed_pids: vec![],
-                        resumed_count: 0,
-                    });
-                    ExitCode::from(EXIT_OK)
-                }
-                Err(e) => fail(EXIT_RUNTIME_ERROR, "RESUME_FAILED", &e.to_string()),
-            },
+            Ok(SafeResumeOutcome::Session(RecoveryOutcome::ActiveSessionPreserved(journal))) => {
+                let suspended_count = journal.suspended_pids.len();
+                emit_json(&StatusResponse {
+                    schema_version: SCHEMA_VERSION,
+                    status: "active_preserved",
+                    session_id: Some(journal.session_id),
+                    state: journal.state,
+                    owner: Some(journal.owner),
+                    game_pid: Some(journal.game_pid),
+                    game_exe: Some(journal.game_exe),
+                    suspended_pids: journal.suspended_pids,
+                    suspended_count,
+                });
+                ExitCode::from(EXIT_OK)
+            }
+            Ok(SafeResumeOutcome::Session(RecoveryOutcome::Idle))
+            | Ok(SafeResumeOutcome::Legacy(None)) => {
+                emit_json(&ResumeResponse {
+                    schema_version: SCHEMA_VERSION,
+                    status: "idle",
+                    session_id: None,
+                    resumed_pids: vec![],
+                    resumed_count: 0,
+                });
+                ExitCode::from(EXIT_OK)
+            }
+            Ok(SafeResumeOutcome::Legacy(Some(session))) => {
+                let count = session.suspended_pids.len();
+                emit_json(&ResumeResponse {
+                    schema_version: SCHEMA_VERSION,
+                    status: "resumed",
+                    session_id: None,
+                    resumed_pids: session.suspended_pids,
+                    resumed_count: count,
+                });
+                ExitCode::from(EXIT_OK)
+            }
+            Err(e) => fail(EXIT_RUNTIME_ERROR, "RESUME_FAILED", &e.to_string()),
         },
 
         "config" => match GameModeConfig::load_or_create() {

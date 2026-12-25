@@ -10,6 +10,7 @@ pub use windows::core::*;
 #[cfg(windows)]
 pub mod loopback_poc;
 pub mod config;
+pub mod execution_context;
 pub mod mumble;
 pub mod nvapi;
 pub mod power;
@@ -19,6 +20,7 @@ pub mod whitelist;
 
 pub use audio::{list_windows_audio_devices, AudioDeviceInfo};
 pub use config::GameModeConfig;
+pub use execution_context::{current_process_integrity_rid, MEDIUM_INTEGRITY_RID};
 pub use mumble::{detect_mumble, launch_mumble, MumbleStatus};
 pub use nvapi::{check_drs_session, probe_nvapi, DrsProfileSnapshot, NvapiCapability};
 pub use power::{

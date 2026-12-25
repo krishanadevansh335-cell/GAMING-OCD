@@ -166,6 +166,15 @@ pub async fn communication_update_profile(display_name: String) -> Result<Profil
         .await
 }
 #[tauri::command]
+pub async fn communication_api_request(
+    method: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let token = load_token()?.ok_or_else(|| "Sign in to use online communication.".to_string())?;
+    client().request_json(&method, &path, &token, body).await
+}
+#[tauri::command]
 pub async fn communication_logout() -> Result<(), String> {
     if let Some(token) = load_token()? {
         match client().logout(&token).await {
@@ -214,7 +223,7 @@ fn start_socket(app: AppHandle, token: String) {
                                 loop {
                                     tokio::select! {
                                         _=heartbeat.tick()=> { let raw=serde_json::to_string(&ClientEvent::Heartbeat).unwrap_or_default(); if socket.send(Message::Text(raw.into())).await.is_err(){break;} },
-                                        msg=socket.next()=> match msg { Some(Ok(Message::Text(raw)))=> { if serde_json::from_str::<ServerEvent>(&raw).is_err(){continue;} }, _=>break },
+                                        msg=socket.next()=> match msg { Some(Ok(Message::Text(raw)))=> { if let Ok(event)=serde_json::from_str::<ServerEvent>(&raw) { if !matches!(event, ServerEvent::HeartbeatAck) { let _ = app.emit("communication-event", &event); } } }, _=>break },
                                         _ = async { while SOCKET_GENERATION.load(Ordering::SeqCst) == generation { tokio::time::sleep(std::time::Duration::from_millis(200)).await; } } => break,
                                     }
                                 }

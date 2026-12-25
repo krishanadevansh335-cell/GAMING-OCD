@@ -1,4 +1,4 @@
-import { AudioLines, Cpu, Download, Gamepad2, House, Library, Settings2, Users, Compass, Video, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, Compass, Cpu, Download, Gamepad2, House, Library, MessageCircle, Settings2, Users, Video, X, type LucideIcon } from 'lucide-react';
 
 export interface NavigationItem { id: string; label: string; icon: LucideIcon }
 export const navItems: NavigationItem[] = [
@@ -10,6 +10,7 @@ export const navItems: NavigationItem[] = [
   { id: 'capture', label: 'Capture', icon: Video },
   { id: 'performance', label: 'Performance', icon: Cpu },
   { id: 'downloads', label: 'Downloads', icon: Download },
+  { id: 'communication', label: 'Communication', icon: MessageCircle },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ];
 
