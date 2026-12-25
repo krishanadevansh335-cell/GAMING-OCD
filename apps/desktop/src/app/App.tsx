@@ -76,7 +76,7 @@ export const App: React.FC = () => {
   const renderActiveTab = () => {
     switch (activeTab) {
       case 'home':
-        return <HomePage />;
+        return <HomePage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'library':
         return <LibraryPage />;
       case 'discover':
