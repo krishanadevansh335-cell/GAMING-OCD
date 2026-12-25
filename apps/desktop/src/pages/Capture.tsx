@@ -1,19 +1,16 @@
 import { motion } from 'motion/react';
 import { Layers, Mic, Play, RotateCcw, Video } from 'lucide-react';
 import { PageContainer } from '../components/layout/PageContainer';
-import { Button } from '../components/common/Button';
-import { useUIStore } from '../store/useUIStore';
 import { useEffectiveReducedMotion } from '../hooks/useEffectiveReducedMotion';
 
 const CAPTURE_SETTINGS_PLACEHOLDERS = [
-  { label: 'Record Gameplay', status: '(Not implemented)', icon: Video },
+  { label: 'Record Gameplay', status: 'Recording controls below', icon: Video },
   { label: 'Instant Replay', status: '(Coming Soon)', icon: RotateCcw },
   { label: 'Microphone', status: '(Coming Soon)', icon: Mic },
   { label: 'Overlay', status: '(Coming Soon)', icon: Layers },
 ];
 
 export function CapturePage() {
-  const openModal = useUIStore((s) => s.openModal);
   const { reducedMotion } = useEffectiveReducedMotion();
 
   return (
@@ -39,27 +36,12 @@ export function CapturePage() {
           </motion.div>
 
           <h2 className="font-display text-[clamp(1.2rem,2vw,1.6rem)] font-bold text-[#EEF2EF]">
-            Capture is not available yet
+            Capture and screen sharing
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-[#9AA59E] sm:text-sm">
-            Gameplay recording, instant replay and screenshots will be added in a future release.
+            Record locally or share your screen with a connected voice room using the controls below.
           </p>
 
-          <div className="mt-5 sm:mt-6">
-            <Button
-              variant="crimson"
-              size="md"
-              onClick={() =>
-                openModal('placeholder-info', {
-                  title: 'Capture & Recording',
-                  description:
-                    'Screen capture, instant replay, and screenshot galleries are not active in GCC v0.0.01.',
-                })
-              }
-            >
-              Coming Soon
-            </Button>
-          </div>
         </div>
 
         {/* Unified Capture Settings card */}

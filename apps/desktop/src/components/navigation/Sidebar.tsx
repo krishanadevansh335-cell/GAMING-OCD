@@ -1,13 +1,15 @@
-import { AudioLines, Cpu, Gamepad2, House, Library, Radio, Settings2, ShieldCheck, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, Cpu, Download, Gamepad2, House, Library, Settings2, Users, Compass, Video, X, type LucideIcon } from 'lucide-react';
 
 export interface NavigationItem { id: string; label: string; icon: LucideIcon }
 export const navItems: NavigationItem[] = [
   { id: 'home', label: 'Home', icon: House },
-  { id: 'library', label: 'Game Launcher', icon: Library },
-  { id: 'compatibility', label: 'Compatibility', icon: ShieldCheck },
-  { id: 'performance', label: 'Performance', icon: Cpu },
-  { id: 'streaming', label: 'Streaming', icon: Radio },
+  { id: 'library', label: 'My Games', icon: Library },
+  { id: 'discover', label: 'Discover', icon: Compass },
+  { id: 'social', label: 'Social', icon: Users },
   { id: 'audio', label: 'Audio Studio', icon: AudioLines },
+  { id: 'capture', label: 'Capture', icon: Video },
+  { id: 'performance', label: 'Performance', icon: Cpu },
+  { id: 'downloads', label: 'Downloads', icon: Download },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ];
 

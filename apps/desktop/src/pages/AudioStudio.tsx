@@ -1,8 +1,6 @@
 import { motion } from 'motion/react';
 import { Box, Headphones, Layers, Sliders } from 'lucide-react';
 import { PageContainer } from '../components/layout/PageContainer';
-import { Button } from '../components/common/Button';
-import { useUIStore } from '../store/useUIStore';
 import { useEffectiveReducedMotion } from '../hooks/useEffectiveReducedMotion';
 
 const WAVEFORM_BARS = [
@@ -11,14 +9,13 @@ const WAVEFORM_BARS = [
 ];
 
 const AUDIO_MODULES = [
-  { title: 'Audio Device', status: '(Not implemented)', icon: Headphones },
+  { title: 'Audio Device', status: 'Device controls below', icon: Headphones },
   { title: 'Effects & EQ', status: '(Coming Soon)', icon: Sliders },
   { title: 'Spatial Audio', status: '(Coming Soon)', icon: Box },
   { title: 'Profiles', status: '(Coming Soon)', icon: Layers },
 ];
 
 export function AudioStudioPage() {
-  const openModal = useUIStore((s) => s.openModal);
   const { reducedMotion } = useEffectiveReducedMotion();
 
   return (
@@ -65,27 +62,12 @@ export function AudioStudioPage() {
           </div>
 
           <h2 className="font-display text-[clamp(1.15rem,1.8vw,1.5rem)] font-bold text-[#EEF2EF]">
-            Audio Studio is not available in v0.0.01
+            Audio controls
           </h2>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-[#9AA59E] sm:text-sm">
-            Audio enhancement, equalizer and other tools will be added in a future update.
+            Test your microphone and speakers and choose devices in the controls below.
           </p>
 
-          <div className="mt-5 sm:mt-6">
-            <Button
-              variant="crimson"
-              size="md"
-              onClick={() =>
-                openModal('placeholder-info', {
-                  title: 'Audio Studio',
-                  description:
-                    'Audio device routing, EQ, and spatial sound processing are visual placeholders only in GCC v0.0.01. No audio stream is accessed.',
-                })
-              }
-            >
-              Coming Soon
-            </Button>
-          </div>
         </div>
 
         {/* Right 4 crimson-icon module cards */}
