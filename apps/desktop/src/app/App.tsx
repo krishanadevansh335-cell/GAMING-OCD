@@ -22,8 +22,11 @@ import { finishSessionPreset } from '../services/sessionPreset';
 import { prefetchGameCovers } from '../services/artwork';
 import { ensureAutomaticMetadata } from '../services/metadataRefresh';
 import { useAppearanceStore } from '../stores/useAppearanceStore';
+import { ConsolePage } from '../pages/Console/ConsolePage';
+import { useConsoleMode } from '../pages/Console/useConsoleMode';
 
 export const App: React.FC = () => {
+  const consoleMode = useConsoleMode();
   const [accountGateOpen, setAccountGateOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
   const { activeTab, loadGames } = useGameStore();
@@ -125,12 +128,13 @@ export const App: React.FC = () => {
 
   return <>
     <HudVoiceBridge />
-    <Shell onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+    {consoleMode.open ? <ConsolePage onExit={consoleMode.exit} notice={consoleMode.notice} /> : <Shell onEnterConsole={consoleMode.enter} onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+      {consoleMode.notice && <p role="status" className="gcc-alert">{consoleMode.notice}</p>}
       {backupNotice && <div role="status" className="mb-3 rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">
         {backupNotice} <button className="ml-2 underline" onClick={() => setBackupNotice('')}>Dismiss</button>
       </div>}
       {renderActiveTab()}
-    </Shell>
+    </Shell>}
     {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
   </>;
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeLaunchOutcome, filterGames, gamePlayStats, invokeCommand, parseLegacyFavoriteIds } from '../src/services/libraryModel.mjs';
+import { describeLaunchOutcome, filterGames, gamePlayStats, invokeCommand, parseLegacyFavoriteIds, sessionStatusLabel } from '../src/services/libraryModel.mjs';
 
 const games = [
   { id: 'a', title: 'Apex Legends', platform: 'Steam', launcher: 'Steam', is_favorite: true },
@@ -8,6 +8,12 @@ const games = [
 ];
 
 describe('library model', () => {
+  it('labels legacy and interrupted sessions without claiming a verified running game', () => {
+    expect(sessionStatusLabel({ status: 'running', details: {} })).toBe('tracking unverified');
+    expect(sessionStatusLabel({ status: 'running', details: { tracking_owner_identity: 'a', tracking_process_identity: 'b' } })).toBe('running');
+    expect(sessionStatusLabel({ status: 'failed', details: { recovery: 'interrupted_exit_time_unknown' } })).toBe('interrupted (exit time unknown)');
+    expect(sessionStatusLabel({ status: 'client_handoff', details: { verification: 'unverified' } })).toBe('unverified handoff');
+  });
   it('parses valid legacy favorite IDs and ignores malformed storage', () => {
     expect(parseLegacyFavoriteIds('["old-a", "old-a", 3]')).toEqual(['old-a']);
     expect(parseLegacyFavoriteIds('{bad json')).toEqual([]);

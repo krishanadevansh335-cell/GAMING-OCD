@@ -3,6 +3,11 @@ mod commands;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            commands::hud::initialize_shortcut(app.handle().clone());
+            commands::session_recovery::recover(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::artwork::get_cached_artwork,
             commands::system::get_system_summary,
@@ -106,7 +111,7 @@ pub fn run() {
                 commands::hud::cleanup_hud();
                 commands::frames::stop_active_capture();
                 commands::recording::flush_all_recordings();
-                if let Err(error) = commands::presets::restore_active_preset_if_any() {
+                if let Err(error) = commands::presets::restore_owned_preset_on_exit() {
                     eprintln!("GCC could not restore Game Mode preset on exit: {error}");
                 }
             }

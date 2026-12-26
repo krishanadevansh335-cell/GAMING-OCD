@@ -1,5 +1,5 @@
-pub mod audio;
 pub mod artwork;
+pub mod audio;
 pub mod communication;
 pub mod compatibility;
 pub mod frames;
@@ -12,5 +12,6 @@ pub mod recording;
 pub mod rooms;
 pub mod routing;
 pub mod saves;
+pub mod session_recovery;
 pub mod streaming;
 pub mod system;

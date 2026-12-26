@@ -192,12 +192,26 @@ fn voice_state() -> &'static Mutex<HudVoiceState> {
 }
 
 static HOTKEY_THREAD_ID: OnceLock<Mutex<Option<u32>>> = OnceLock::new();
+#[cfg(target_os = "windows")]
+static HOTKEY_WORKER: OnceLock<Mutex<Option<std::thread::JoinHandle<()>>>> = OnceLock::new();
+static HOTKEY_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+fn hotkey_error() -> &'static Mutex<Option<String>> {
+    HOTKEY_ERROR.get_or_init(|| Mutex::new(None))
+}
+
+/// Restore the saved shortcut on startup without preventing the app from opening.
+pub fn initialize_shortcut(app: AppHandle) {
+    let result = register_global_shortcut(app, &load_config().shortcut);
+    if let Ok(mut error) = hotkey_error().lock() {
+        *error = result.err();
+    }
+}
 fn hotkey_thread_id() -> &'static Mutex<Option<u32>> {
     HOTKEY_THREAD_ID.get_or_init(|| Mutex::new(None))
 }
 
 #[cfg(target_os = "windows")]
-fn stop_hotkey_thread() {
+fn stop_hotkey_thread() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
     if let Ok(mut guard) = hotkey_thread_id().lock() {
         if let Some(tid) = guard.take() {
@@ -206,19 +220,39 @@ fn stop_hotkey_thread() {
             }
         }
     }
+    if let Ok(mut worker) = HOTKEY_WORKER.get_or_init(|| Mutex::new(None)).lock() {
+        // Never block the UI thread waiting for a window operation in the worker.
+        for _ in 0..20 {
+            if worker.as_ref().is_none_or(|thread| thread.is_finished()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if worker.as_ref().is_some_and(|thread| !thread.is_finished()) {
+            return false;
+        }
+        if let Some(thread) = worker.take() {
+            let _ = thread.join();
+        }
+    }
+    true
 }
 
 #[cfg(target_os = "windows")]
 fn register_global_shortcut(app: AppHandle, shortcut: &str) -> Result<bool, String> {
-    stop_hotkey_thread();
+    if !stop_hotkey_thread() {
+        return Err("The previous HUD shortcut is still stopping. Try again.".into());
+    }
     if shortcut.trim().is_empty() {
         return Ok(false);
     }
     let parsed = parse_shortcut(shortcut)?;
     let (tx, rx) = std::sync::mpsc::channel::<Result<u32, String>>();
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetMessageW, PeekMessageW, MSG, PM_NOREMOVE, WM_HOTKEY,
+        };
         #[link(name = "user32")]
         extern "system" {
             fn RegisterHotKey(
@@ -232,6 +266,8 @@ fn register_global_shortcut(app: AppHandle, shortcut: &str) -> Result<bool, Stri
         const HOTKEY_ID: i32 = 0x4743;
         unsafe {
             let tid = GetCurrentThreadId();
+            let mut msg: MSG = std::mem::zeroed();
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
             if RegisterHotKey(std::ptr::null_mut(), HOTKEY_ID, parsed.modifiers, parsed.vk) == 0 {
                 let err = std::io::Error::last_os_error();
                 let _ = tx.send(Err(format!(
@@ -239,8 +275,10 @@ fn register_global_shortcut(app: AppHandle, shortcut: &str) -> Result<bool, Stri
                 )));
                 return;
             }
-            let _ = tx.send(Ok(tid));
-            let mut msg: MSG = std::mem::zeroed();
+            if tx.send(Ok(tid)).is_err() {
+                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_ID);
+                return;
+            }
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 if msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID as usize {
                     let cfg = load_config();
@@ -256,6 +294,9 @@ fn register_global_shortcut(app: AppHandle, shortcut: &str) -> Result<bool, Stri
             if let Ok(mut guard) = hotkey_thread_id().lock() {
                 *guard = Some(tid);
             }
+            if let Ok(mut guard) = HOTKEY_WORKER.get_or_init(|| Mutex::new(None)).lock() {
+                *guard = Some(worker);
+            }
             Ok(true)
         }
         Ok(Err(e)) => Err(e),
@@ -264,7 +305,9 @@ fn register_global_shortcut(app: AppHandle, shortcut: &str) -> Result<bool, Stri
 }
 
 #[cfg(not(target_os = "windows"))]
-fn stop_hotkey_thread() {}
+fn stop_hotkey_thread() -> bool {
+    true
+}
 
 #[cfg(not(target_os = "windows"))]
 fn register_global_shortcut(_app: AppHandle, _shortcut: &str) -> Result<bool, String> {
@@ -348,7 +391,11 @@ pub fn get_hud_status(app: AppHandle) -> HudStatus {
         if shortcut_registered {
             format!("Global toggle shortcut '{}' active.", config.shortcut)
         } else {
-            "Save HUD settings to register the global toggle shortcut.".into()
+            hotkey_error()
+                .lock()
+                .ok()
+                .and_then(|error| error.clone())
+                .unwrap_or_else(|| "No global toggle shortcut is registered.".into())
         }
     } else {
         "Global OS hotkeys are not implemented on Linux/Bazzite yet.".into()
@@ -380,7 +427,11 @@ pub fn update_hud_config(app: AppHandle, config: HudConfig) -> Result<HudStatus,
         let _ = position_window(&window, &config.corner);
         let _ = window.emit("hud-config-updated", &config);
     }
-    let _ = register_global_shortcut(app.clone(), &config.shortcut)?;
+    let registration = register_global_shortcut(app.clone(), &config.shortcut);
+    if let Ok(mut error) = hotkey_error().lock() {
+        *error = registration.as_ref().err().cloned();
+    }
+    registration?;
     Ok(get_hud_status(app))
 }
 

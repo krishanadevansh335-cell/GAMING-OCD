@@ -8,6 +8,16 @@ export function parseLegacyFavoriteIds(rawValue) {
   }
 }
 
+export function sessionStatusLabel(session) {
+  const details = session.details && typeof session.details === 'object' ? session.details : {};
+  if (details.recovery === 'interrupted_exit_time_unknown') return 'interrupted (exit time unknown)';
+  if (session.status === 'running' && (!details.tracking_owner_identity || !details.tracking_process_identity)) {
+    return 'tracking unverified';
+  }
+  if (session.status === 'client_handoff' && details.verification === 'unverified') return 'unverified handoff';
+  return session.status.replaceAll('_', ' ');
+}
+
 export function gamePlayStats(sessions = []) {
   const stats = new Map();
   for (const session of sessions) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Menu, Search, Settings2, X } from 'lucide-react';
+import { Gamepad2, Menu, Search, Settings2, X } from 'lucide-react';
 import { Sidebar, navItems } from '../navigation/Sidebar';
 import { useGameStore } from '../../stores/useGameStore';
 import { useRoomStore } from '../../stores/useRoomStore';
@@ -7,7 +7,7 @@ import { useRecordingStore } from '../../stores/useRecordingStore';
 import { useCommunicationStore } from '../../stores/useCommunicationStore';
 import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
 
-export function Shell({ children, onConnectAccount }: { children: ReactNode; onConnectAccount?: () => void }) {
+export function Shell({ children, onConnectAccount, onEnterConsole }: { children: ReactNode; onConnectAccount?: () => void; onEnterConsole?: () => void }) {
   const { activeTab, setActiveTab } = useGameStore();
   const connected = useRoomStore(s => s.connected);
   const recording = useRecordingStore(s => s.recording);
@@ -88,6 +88,7 @@ export function Shell({ children, onConnectAccount }: { children: ReactNode; onC
               <div><button type="button" onClick={() => void logout()}>Sign out</button><button className="gcc-primary-button" disabled={accountLoading}>Save profile</button></div>
             </form>}
           </div>}
+          {onEnterConsole && <button className="gcc-top-action" onClick={onEnterConsole} aria-label="Enter Console Mode" title="Console Mode"><Gamepad2 size={18} /></button>}
           <button className="gcc-top-action" onClick={() => navigate('settings')} aria-label="Open settings"><Settings2 size={18} /></button>
           </div>
         </header>

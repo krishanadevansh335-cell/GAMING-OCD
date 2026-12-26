@@ -518,3 +518,65 @@ html.hud-transparent, html.hud-transparent body, html.hud-transparent #root {
   margin: .4em 0;
 }
 .hud-grid b { color: #53e9a6; }
+
+/* Console Mode has its own layout so the desktop navigation can evolve independently. */
+.gcc-console {
+  position: fixed; inset: 0; overflow: auto; isolation: isolate;
+  color: #f4f7f5; background: #0a1212; font-family: "Space Grotesk", "Segoe UI", sans-serif;
+}
+.gcc-console-background, .gcc-console-background::after { position: absolute; inset: 0; pointer-events: none; }
+.gcc-console-background { z-index: -1; overflow: hidden; background: radial-gradient(ellipse at 75% 20%, #245349, #0b1817 55%, #090e10); }
+.gcc-console-background::after {
+  content: ""; background: linear-gradient(90deg, rgba(7,15,16,.95), rgba(7,15,16,.54) 46%, rgba(7,15,16,.12)),
+    linear-gradient(0deg, #0a1112 1%, rgba(8,16,17,.78) 28%, transparent 78%);
+}
+.gcc-console-backdrop { width: 100%; height: 100%; object-fit: cover; object-position: center 35%; animation: gcc-console-reveal .45s ease-out; }
+@keyframes gcc-console-reveal { from { opacity: .25; } to { opacity: 1; } }
+.gcc-console-content { min-height: 100%; display: flex; flex-direction: column; padding: clamp(20px, 4vw, 72px) clamp(20px, 5vw, 90px) 20px; gap: 24px; }
+.gcc-console-header, .gcc-console-footer, .gcc-console-library-heading, .gcc-console-actions { display: flex; align-items: center; gap: 14px; }
+.gcc-console-header, .gcc-console-footer, .gcc-console-library-heading { justify-content: space-between; }
+.gcc-console-brand { display: flex; align-items: center; gap: 10px; font-weight: 750; letter-spacing: .08em; }
+.gcc-console-brand svg { color: #48e2a6; }
+.gcc-console-brand small, .gcc-console-kicker, .gcc-console-library-heading span { color: #a9c1b8; font-size: .8rem; letter-spacing: .12em; }
+.gcc-console-main { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: clamp(24px, 5vh, 72px); }
+.gcc-console-feature { max-width: min(760px, 90%); }
+.gcc-console-kicker { text-transform: uppercase; color: #63e7b2; font-weight: 650; }
+.gcc-console-title { font-size: clamp(2.5rem, 6vw, 7rem); line-height: 1.05; margin: .18em 0; overflow-wrap: anywhere; font-weight: 750; text-shadow: 0 2px 18px #0008; }
+.gcc-console-description { max-width: 58ch; color: #d0dfd8; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.gcc-console-actions { margin-top: 22px; flex-wrap: wrap; }
+.gcc-console button { cursor: pointer; }
+.gcc-console-quiet, .gcc-console-primary { display: inline-flex; align-items: center; gap: 9px; border-radius: 12px; padding: 11px 17px; font-weight: 650; }
+.gcc-console-quiet { color: #eff8f4; border: 1px solid #ffffff36; background: #142321bd; }
+.gcc-console-primary { color: #082019; background: #59e6ad; border: 1px solid #76f6c1; }
+.gcc-console button:focus-visible, .gcc-console-card.is-selected { outline: 3px solid #71f3bc; outline-offset: 3px; }
+.gcc-console button:disabled { opacity: .6; cursor: wait; }
+.gcc-console-library-heading { margin-bottom: 14px; }
+.gcc-console-library-heading h2 { font-size: 1.15rem; font-weight: 700; }
+.gcc-console-cards { display: flex; gap: 18px; padding: 6px 5px 12px; overflow-x: auto; scrollbar-width: thin; }
+.gcc-console-card { flex: 0 0 clamp(170px, 19vw, 340px); min-width: 0; overflow: hidden; text-align: left; border: 1px solid #ffffff24; border-radius: 16px; background: #14211fe8; color: #fff; }
+.gcc-console-card-art { display: grid; place-items: center; aspect-ratio: 16 / 9; color: #65ba99; background: linear-gradient(135deg, #263c43, #102b23); overflow: hidden; }
+.gcc-console-card-art img { width: 100%; height: 100%; object-fit: cover; }
+.gcc-console-card-title, .gcc-console-card-platform { display: block; padding: 0 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gcc-console-card-title { margin-top: 10px; font-weight: 700; }
+.gcc-console-card-platform { margin: 3px 0 11px; color: #a8bdb5; font-size: .78rem; }
+.gcc-console-footer { flex-wrap: wrap; color: #b7c7bf; font-size: .82rem; border-top: 1px solid #ffffff21; padding-top: 14px; }
+.gcc-console-footer b { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid #81968c; border-radius: 50%; margin: 0 5px 0 10px; color: white; }
+.gcc-console-message, .gcc-console-empty { color: #d9e9e0; margin-top: 12px; }
+@media (max-height: 680px) {
+  .gcc-console-content { gap: 14px; padding-top: 18px; }
+  .gcc-console-main { gap: 20px; }
+  .gcc-console-title { font-size: clamp(2rem, 5vw, 4rem); }
+  .gcc-console-card { flex-basis: clamp(150px, 15vw, 240px); }
+}
+@media (prefers-reduced-motion: reduce) { .gcc-console-backdrop { animation: none; } }
+:root[data-gcc-theme='wine-red-beige'] .gcc-console { background: #180d12; color: #f3dfc5; }
+:root[data-gcc-theme='wine-red-beige'] .gcc-console-background { background: radial-gradient(ellipse at 75% 20%, #693345, #25141c 55%, #180d12); }
+:root[data-gcc-theme='wine-red-beige'] .gcc-console-background::after {
+  background: linear-gradient(90deg, #180d12ed, #29151d88 46%, #29151d22),
+    linear-gradient(0deg, #180d12 1%, #25141cc7 28%, transparent 78%);
+}
+:root[data-gcc-theme='wine-red-beige'] .gcc-console-primary { background: #e9bb91; border-color: #f3dfc5; color: #30141d; }
+:root[data-gcc-theme='wine-red-beige'] .gcc-console-kicker,
+:root[data-gcc-theme='wine-red-beige'] .gcc-console-brand svg { color: #e9bb91; }
+:root[data-gcc-theme='wine-red-beige'] .gcc-console button:focus-visible { outline-color: #e9bb91; }
+:root[data-gcc-theme='wine-red-beige'] .gcc-console-card { background: #322029; }

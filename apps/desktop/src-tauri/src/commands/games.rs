@@ -51,7 +51,7 @@ pub fn delete_game_collection(app: tauri::AppHandle, id: i64) -> Result<(), Stri
 
 // Only called after a process exit has been verified. Backup failures do not
 // change the game session outcome or delay its lifecycle event.
-fn backup_after_verified_exit(app: tauri::AppHandle, game_id: GameId) {
+pub(super) fn backup_after_verified_exit(app: tauri::AppHandle, game_id: GameId) {
     let failure_app = app.clone();
     if let Err(error) = std::thread::Builder::new()
         .name("gcc-save-auto-backup".into())
@@ -208,6 +208,7 @@ fn verify_store_handoff(
         "verification": "process_observed",
         "executable": executable_name,
     });
+    super::session_recovery::record_identity(&mut session);
     let mut tracking_error = database_for_app(&app)
         .and_then(|database| {
             database
@@ -679,7 +680,12 @@ pub fn set_game_cover(app: tauri::AppHandle, id: GameId, url: String) -> Result<
     let parsed = reqwest::Url::parse(url).ok();
     if url.len() > 2048
         || url.chars().any(char::is_whitespace)
-        || !parsed.is_some_and(|url| url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
+        || !parsed.is_some_and(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
     {
         return Err("Enter a valid HTTPS image URL.".into());
     }
@@ -828,6 +834,27 @@ pub fn launch_game_by_id(
     id: GameId,
     arguments: Option<Vec<String>>,
 ) -> Result<LaunchOutcome, String> {
+    let result = launch_game_internal(app.clone(), id.clone(), arguments);
+    if let Err(reason) = &result {
+        // Early failures (library access, session persistence, etc.) must also
+        // terminate the UI's requested state.
+        let _ = app.emit(
+            "game-launch-lifecycle",
+            LaunchOutcome::Failed {
+                game_id: id,
+                game_title: None,
+                reason: reason.clone(),
+            },
+        );
+    }
+    result
+}
+
+fn launch_game_internal(
+    app: tauri::AppHandle,
+    id: GameId,
+    arguments: Option<Vec<String>>,
+) -> Result<LaunchOutcome, String> {
     use tauri_plugin_opener::OpenerExt;
 
     let launch_token = uuid::Uuid::new_v4();
@@ -914,6 +941,7 @@ pub fn launch_game_by_id(
             };
             session.status = GameSessionStatus::Running;
             session.process_pid = Some(process.pid);
+            super::session_recovery::record_identity(&mut session);
             if let Err(error) = database.insert_session(&session) {
                 eprintln!("GCC could not persist running session {session_id}: {error}");
                 let warning = format!("Could not persist the running session: {error}");

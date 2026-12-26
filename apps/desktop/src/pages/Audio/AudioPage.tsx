@@ -14,8 +14,10 @@ export const AudioPage: React.FC = () => {
   const [output, setOutput] = useState(() => readAudioPreferences().output);
   const [level, setLevel] = useState(0);
   const [testing, setTesting] = useState(false);
+  const [startingTest, setStartingTest] = useState(false);
   const [message, setMessage] = useState('');
   const cleanup = useRef<() => void>(() => {});
+  const testGeneration = useRef(0);
   const room = useRoomStore();
   const localUsername = useLocalProfileStore(state => state.username);
 
@@ -37,6 +39,7 @@ export const AudioPage: React.FC = () => {
     const media = navigator.mediaDevices;
     media?.addEventListener('devicechange', refresh);
     return () => {
+      testGeneration.current++;
       media?.removeEventListener('devicechange', refresh);
       cleanup.current();
     };
@@ -59,6 +62,7 @@ export const AudioPage: React.FC = () => {
   }
 
   async function startMic() {
+    if (startingTest || testing) return;
     setMessage('');
     if (!navigator.mediaDevices?.getUserMedia) {
       setMessage('Microphone testing is unavailable in this environment.');
@@ -66,10 +70,16 @@ export const AudioPage: React.FC = () => {
     }
     let stream: MediaStream | undefined;
     let context: AudioContext | undefined;
+    const generation = ++testGeneration.current;
+    setStartingTest(true);
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: input ? { deviceId: { exact: input } } : true,
       });
+      if (generation !== testGeneration.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
@@ -103,7 +113,9 @@ export const AudioPage: React.FC = () => {
     } catch (error) {
       stream?.getTracks().forEach(track => track.stop());
       if (context) void context.close();
-      setMessage('Microphone test failed: ' + String(error));
+      if (generation === testGeneration.current) setMessage('Microphone test failed: ' + String(error));
+    } finally {
+      if (generation === testGeneration.current) setStartingTest(false);
     }
   }
 
@@ -228,6 +240,7 @@ export const AudioPage: React.FC = () => {
               saveAudioPreferences({ input: event.target.value, output });
             }}>
               <option value="">System default</option>
+              {input && !deviceOptions('audioinput').some(device => device.deviceId === input) && <option value={input}>Saved microphone (unavailable)</option>}
               {deviceOptions('audioinput').map((device, index) => (
                 <option key={device.deviceId} value={device.deviceId}>{device.label || 'Microphone ' + (index + 1)}</option>
               ))}
@@ -238,7 +251,7 @@ export const AudioPage: React.FC = () => {
             <div className="gcc-audio-meter" role="meter" aria-label="Microphone level" aria-valuenow={Math.round(level)} aria-valuemin={0} aria-valuemax={100}>
               <span style={{ width: level + '%' }} />
             </div>
-            <button className="gcc-audio-outline-button" onClick={() => testing ? stopMic() : void startMic()}>
+            <button className="gcc-audio-outline-button" disabled={startingTest} onClick={() => testing ? stopMic() : void startMic()}>
               {testing ? <MicOff size={15} /> : <Mic size={15} />}
               {testing ? 'Stop mic test' : 'Test microphone'}
             </button>
@@ -251,6 +264,7 @@ export const AudioPage: React.FC = () => {
               saveAudioPreferences({ input, output: event.target.value });
             }}>
               <option value="">System default</option>
+              {output && !deviceOptions('audiooutput').some(device => device.deviceId === output) && <option value={output}>Saved speaker (unavailable)</option>}
               {deviceOptions('audiooutput').map((device, index) => (
                 <option key={device.deviceId} value={device.deviceId}>{device.label || 'Speaker ' + (index + 1)}</option>
               ))}

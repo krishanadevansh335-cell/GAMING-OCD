@@ -560,6 +560,19 @@ mod obs_tests {
     }
 
     #[tokio::test]
+    async fn recording_and_stream_controls_complete_authenticated_round_trips() {
+        for action in ["start_record", "stop_record", "start_stream", "stop_stream"] {
+            let (port, server) = mock_obs_server("password", false).await;
+            assert!(
+                obs_control(action.into(), port, "password".into(), None, None)
+                    .await
+                    .is_ok()
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
     async fn overview_returns_status_and_scenes() {
         let (port, server) = mock_obs_server("s3cr3t", false).await;
         let overview = obs_overview(port, "s3cr3t".into(), None).await.unwrap();

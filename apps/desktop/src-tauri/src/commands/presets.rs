@@ -2,7 +2,18 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static PRESET_OPERATION: Mutex<()> = Mutex::new(());
+static PRESET_OWNED: AtomicBool = AtomicBool::new(false);
+static PRESET_OWNER_TOKEN: OnceLock<String> = OnceLock::new();
+fn owner_token() -> &'static str {
+    PRESET_OWNER_TOKEN.get_or_init(|| uuid::Uuid::new_v4().to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PowerPlanOption {
@@ -38,6 +49,8 @@ pub struct PresetJournal {
     pub prior_power_plan_id: Option<String>,
     pub applied_power_plan_id: Option<String>,
     pub applied_at_epoch_secs: u64,
+    #[serde(default)]
+    pub owner_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -93,7 +106,7 @@ fn atomic_write_json<T: Serialize>(path: &PathBuf, value: &T) -> Result<(), Stri
         fs::create_dir_all(parent)
             .map_err(|e| format!("Could not create config directory: {e}"))?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let data = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
     let mut file = File::create(&tmp)
         .map_err(|e| format!("Could not create temp file {}: {e}", tmp.display()))?;
@@ -103,6 +116,28 @@ fn atomic_write_json<T: Serialize>(path: &PathBuf, value: &T) -> Result<(), Stri
         .map_err(|e| format!("Could not sync temp file: {e}"))?;
     drop(file);
     fs::rename(&tmp, path).map_err(|e| format!("Could not finalize {}: {e}", path.display()))
+}
+
+fn create_recovery_journal(journal: &PresetJournal) -> Result<(), String> {
+    create_recovery_journal_at(&journal_path(), journal)
+}
+
+fn create_recovery_journal_at(
+    path: &std::path::Path,
+    journal: &PresetJournal,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(journal).map_err(|e| e.to_string())?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("Could not exclusively create preset recovery journal: {e}"))?;
+    file.write_all(&bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|e| format!("Could not persist preset recovery journal: {e}"))
 }
 
 fn read_journal() -> Result<Option<PresetJournal>, String> {
@@ -442,8 +477,15 @@ pub fn preview_game_mode_preset(preset_id: String) -> Result<Vec<PresetChangePre
 
 #[tauri::command]
 pub fn apply_game_mode_preset(preset_id: String) -> Result<PresetActionResult, String> {
+    let _operation = PRESET_OPERATION.lock().map_err(|e| e.to_string())?;
     // A corrupt journal must never be overwritten by a new change.
-    let _ = read_journal()?;
+    let existing_journal = read_journal()?;
+    if existing_journal
+        .as_ref()
+        .is_some_and(|journal| journal.owner_token.as_deref() != Some(owner_token()))
+    {
+        return Err("A previous or another GCC instance's preset is pending. Review and restore it before applying another.".into());
+    }
     let state = build_state();
     if let Some(journal) = &state.pending_recovery {
         let current = state
@@ -491,12 +533,18 @@ pub fn apply_game_mode_preset(preset_id: String) -> Result<PresetActionResult, S
                 prior_power_plan_id: prior_plan_id.clone(),
                 applied_power_plan_id: Some(target_id.clone()),
                 applied_at_epoch_secs: now_epoch_secs(),
+                owner_token: Some(owner_token().to_owned()),
             };
-            atomic_write_json(&journal_path(), &journal)?;
+            if existing_journal.is_some() {
+                atomic_write_json(&journal_path(), &journal)?;
+            } else {
+                create_recovery_journal(&journal)?;
+            }
             if let Err(err) = apply_os_power_plan(target_id) {
                 let _ = fs::remove_file(journal_path());
                 return Err(err);
             }
+            PRESET_OWNED.store(true, Ordering::SeqCst);
             Some(target_id.clone())
         }
         Some(_) => {
@@ -541,9 +589,19 @@ pub fn apply_game_mode_preset(preset_id: String) -> Result<PresetActionResult, S
 /// Restores the saved previous power plan if a preset journal exists.
 /// Safe to call on app exit, cancellation, or crash recovery.
 pub fn restore_active_preset_if_any() -> Result<Option<String>, String> {
+    restore_preset(false)
+}
+
+fn restore_preset(require_owner: bool) -> Result<Option<String>, String> {
+    let _operation = PRESET_OPERATION.lock().map_err(|e| e.to_string())?;
     let Some(journal) = read_journal()? else {
+        PRESET_OWNED.store(false, Ordering::SeqCst);
         return Ok(None);
     };
+    if require_owner && journal.owner_token.as_deref() != Some(owner_token()) {
+        PRESET_OWNED.store(false, Ordering::SeqCst);
+        return Ok(None);
+    }
     let Some(prior_id) = journal.prior_power_plan_id.as_deref() else {
         return Err("No prior power plan was recorded. Recovery journal retained.".into());
     };
@@ -558,16 +616,28 @@ pub fn restore_active_preset_if_any() -> Result<Option<String>, String> {
     {
         fs::remove_file(journal_path())
             .map_err(|e| format!("Could not clear preset journal: {e}"))?;
+        PRESET_OWNED.store(false, Ordering::SeqCst);
         return Ok(Some(
             "Power plan changed independently. Left the current plan unchanged.".into(),
         ));
     }
     apply_os_power_plan(prior_id)?;
-    let _ = fs::remove_file(journal_path());
+    fs::remove_file(journal_path())
+        .map_err(|e| format!("Restored power plan but could not clear recovery journal: {e}"))?;
+    PRESET_OWNED.store(false, Ordering::SeqCst);
     Ok(Some(format!(
         "Restored previous OS power plan ({prior_id}) after '{}'.",
         journal.preset_name
     )))
+}
+
+/// Closing a second GCC instance must not undo the first instance's preset.
+pub fn restore_owned_preset_on_exit() -> Result<Option<String>, String> {
+    if PRESET_OWNED.load(Ordering::SeqCst) {
+        restore_preset(true)
+    } else {
+        Ok(None)
+    }
 }
 
 #[tauri::command]
@@ -704,6 +774,7 @@ mod tests {
             prior_power_plan_id: Some("381b4222-f694-41f0-9685-ff5bb260df2e".into()),
             applied_power_plan_id: Some("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c".into()),
             applied_at_epoch_secs: 1700000000,
+            owner_token: None,
         };
         atomic_write_json(&path, &j).unwrap();
         let loaded: PresetJournal =
@@ -713,6 +784,27 @@ mod tests {
             loaded.prior_power_plan_id.as_deref(),
             Some("381b4222-f694-41f0-9685-ff5bb260df2e")
         );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn recovery_journal_cannot_be_claimed_twice() {
+        let path = std::env::temp_dir().join(format!(
+            "gcc-exclusive-journal-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let journal = PresetJournal {
+            preset_id: "gaming".into(),
+            preset_name: "Gaming".into(),
+            prior_power_plan_id: Some("prior".into()),
+            applied_power_plan_id: Some("next".into()),
+            applied_at_epoch_secs: 1,
+            owner_token: None,
+        };
+        create_recovery_journal_at(&path, &journal).unwrap();
+        let original = fs::read(&path).unwrap();
+        assert!(create_recovery_journal_at(&path, &journal).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
         let _ = fs::remove_file(path);
     }
 

@@ -72,13 +72,22 @@ fn store_metadata(value: &Value) -> GameMetadata {
         .find(|url| url.starts_with("https://"))
         .map(str::to_owned);
     GameMetadata {
-        description: field(value, "description").or_else(|| field(value, "longDescription")).map(str::to_owned),
+        description: field(value, "description")
+            .or_else(|| field(value, "longDescription"))
+            .map(str::to_owned),
         developer: field(value, "developer").map(str::to_owned),
         publisher: field(value, "publisher").map(str::to_owned),
-        release_date: field(value, "releaseDate").or_else(|| field(value, "release_date")).map(str::to_owned),
-        genres: value.get("genres").and_then(Value::as_array).into_iter().flatten()
+        release_date: field(value, "releaseDate")
+            .or_else(|| field(value, "release_date"))
+            .map(str::to_owned),
+        genres: value
+            .get("genres")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
             .filter_map(|genre| genre.as_str().or_else(|| field(genre, "name")))
-            .map(str::to_owned).collect(),
+            .map(str::to_owned)
+            .collect(),
         cover_art: cover.or_else(|| artwork(value)),
         background_art: artwork(value),
         icon_art: ["art_logo", "artLogo", "art_icon", "artIcon"]

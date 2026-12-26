@@ -128,6 +128,96 @@ async fn voice_token(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database via TEST_DATABASE_URL"]
+    async fn voice_tokens_require_current_party_membership() {
+        use tower::ServiceExt;
+        let db =
+            sqlx::PgPool::connect(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
+                .await
+                .unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+        async fn user(db: &sqlx::PgPool) -> (Uuid, String) {
+            let id = Uuid::new_v4();
+            let name = format!("voice_{}", &id.simple().to_string()[..12]);
+            sqlx::query(
+                "INSERT INTO users(id,username,email,password_hash) VALUES($1,$2,$3,'test-hash')",
+            )
+            .bind(id)
+            .bind(&name)
+            .bind(format!("{name}@example.test"))
+            .execute(db)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO profiles(user_id,display_name) VALUES($1,$2)")
+                .bind(id)
+                .bind(name)
+                .execute(db)
+                .await
+                .unwrap();
+            (id, crate::insert_session(db, id).await.unwrap().0)
+        }
+        let (owner, owner_token) = user(&db).await;
+        let (outsider, outsider_token) = user(&db).await;
+        let party = Uuid::new_v4();
+        sqlx::query("INSERT INTO gaming_parties(id,owner_id) VALUES($1,$2)")
+            .bind(party)
+            .bind(owner)
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO gaming_party_members(party_id,user_id) VALUES($1,$2)")
+            .bind(party)
+            .bind(owner)
+            .execute(&db)
+            .await
+            .unwrap();
+        let (presence, _) = tokio::sync::broadcast::channel(16);
+        let app = crate::build_router(crate::AppState::new(db.clone(), presence));
+        async fn request(app: axum::Router, party: Uuid, token: &str) -> StatusCode {
+            app.oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/parties/{party}/voice-token"))
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+        }
+        assert_eq!(
+            request(app.clone(), party, &outsider_token).await,
+            StatusCode::FORBIDDEN
+        );
+        let member_status = request(app.clone(), party, &owner_token).await;
+        assert_eq!(
+            member_status,
+            if config().is_ok() {
+                StatusCode::OK
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        );
+        sqlx::query("DELETE FROM gaming_party_members WHERE party_id=$1 AND user_id=$2")
+            .bind(party)
+            .bind(owner)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            request(app, party, &owner_token).await,
+            StatusCode::FORBIDDEN
+        );
+        sqlx::query("DELETE FROM users WHERE id IN ($1,$2)")
+            .bind(owner)
+            .bind(outsider)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
     #[test]
     fn tokens_are_signed_and_scoped_to_one_microphone_room() {
         let party = Uuid::new_v4();

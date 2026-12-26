@@ -60,7 +60,11 @@ pub fn start_recording_file(extension: String) -> Result<RecordingFile, String> 
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let id = Uuid::new_v4().to_string();
     let path = dir.join(format!("Recording-{id}.{extension}"));
-    let file = File::create(&path).map_err(|e| e.to_string())?;
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
     FILES
         .get_or_init(Default::default)
         .lock()
@@ -104,6 +108,8 @@ pub fn finish_recording_file(id: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if let Some(mut file) = files.remove(&id) {
         file.flush().map_err(|e| e.to_string())?;
+        file.sync_all()
+            .map_err(|e| format!("Could not flush recording to disk: {e}"))?;
     }
     Ok(())
 }

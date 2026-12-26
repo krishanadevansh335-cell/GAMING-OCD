@@ -1,6 +1,9 @@
 use serde::Serialize;
 use std::sync::Mutex;
 
+#[path = "gpu_pdh.rs"]
+mod gpu_pdh;
+
 #[derive(Serialize)]
 pub struct MemReductStatus {
     available: bool,
@@ -124,6 +127,33 @@ mod gpu_tests {
 /// Read-only NVIDIA telemetry. Other vendors may not provide nvidia-smi.
 #[tauri::command]
 pub async fn get_gpu_metrics() -> Result<Vec<GpuSample>, String> {
+    match nvidia_gpu_metrics().await {
+        Ok(samples) => return Ok(samples),
+        Err(nvidia_error) => {
+            #[cfg(target_os = "windows")]
+            {
+                let samples = tokio::task::spawn_blocking(gpu_pdh::sample)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map_err(|error| format!("{nvidia_error} {error}"))?;
+                return Ok(samples
+                    .into_iter()
+                    .map(|(adapter, utilization)| GpuSample {
+                        name: format!("Windows GPU {adapter}"),
+                        utilization_percent: Some(utilization),
+                        temperature_celsius: None,
+                        memory_used_mib: None,
+                        memory_total_mib: None,
+                    })
+                    .collect());
+            }
+            #[cfg(not(target_os = "windows"))]
+            return Err(nvidia_error);
+        }
+    }
+}
+
+async fn nvidia_gpu_metrics() -> Result<Vec<GpuSample>, String> {
     let mut command = tokio::process::Command::new("nvidia-smi");
     command.args([
         "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total",
@@ -293,6 +323,23 @@ pub fn get_performance_metrics() -> Result<PerformanceMetrics, String> {
         ram_used_mb: ram_total.saturating_sub(ram_available) / 1_048_576,
         ram_total_mb: ram_total / 1_048_576,
     })
+}
+
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+mod system_metric_tests {
+    use super::*;
+
+    #[test]
+    fn live_system_samples_have_valid_memory_and_cpu_bounds() {
+        let first = get_performance_metrics().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let second = get_performance_metrics().unwrap();
+        assert!(first.ram_total_mb > 0);
+        assert!(second.ram_used_mb <= second.ram_total_mb);
+        assert!(second
+            .cpu_percent
+            .is_some_and(|v| (0.0..=100.0).contains(&v)));
+    }
 }
 
 #[derive(Serialize)]

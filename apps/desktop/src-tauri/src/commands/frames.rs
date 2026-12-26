@@ -504,7 +504,7 @@ async fn start_capture(
         .stdout
         .take()
         .ok_or("PresentMon stdout is unavailable.")?;
-    let mut stderr = child.stderr.take();
+    let stderr = child.stderr.take();
 
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
     let generation = {
@@ -528,11 +528,27 @@ async fn start_capture(
     };
 
     tauri::async_runtime::spawn(async move {
+        // Drain stderr while PresentMon runs so a full pipe cannot stall capture.
+        let mut stderr_task = tokio::spawn(async move {
+            let mut retained = Vec::new();
+            if let Some(mut stream) = stderr {
+                let mut chunk = [0u8; 1024];
+                while let Ok(n) = stream.read(&mut chunk).await {
+                    if n == 0 {
+                        break;
+                    }
+                    let keep = n.min(8192usize.saturating_sub(retained.len()));
+                    retained.extend_from_slice(&chunk[..keep]);
+                }
+            }
+            String::from_utf8_lossy(&retained).into_owned()
+        });
         let mut lines = BufReader::new(stdout).lines();
         let mut columns = None;
         let mut chain = None;
         let mut stream_rows = 0u64;
         let mut target_rows = 0u64;
+        let capture_started = std::time::Instant::now();
         let target_created = platform_windows::get_process_creation_time(pid);
         let mut target_check = tokio::time::interval(Duration::from_secs(2));
         loop {
@@ -547,6 +563,13 @@ async fn start_capture(
                         if state.generation == generation {
                             state.stream_rows = stream_rows;
                             state.target_rows = target_rows;
+                            if target_rows == 0 && capture_started.elapsed() > Duration::from_secs(15) {
+                                state.error = Some(if stream_rows > 0 {
+                                    "PresentMon is receiving frames from other processes. Select the game's rendering process in Performance.".into()
+                                } else {
+                                    "No frame events received yet. Check that the game is rendering and Windows ETW access is available.".into()
+                                });
+                            }
                         }
                     }
                     let current = platform_windows::get_process_creation_time(pid);
@@ -585,20 +608,15 @@ async fn start_capture(
                                             continue;
                                         }
                                         state.window.push(sample);
+                                        state.error = None;
                                     }
                                 }
                             }
                         }
                         result => {
                             stop_owned_trace(&session_name);
-                            let mut err_buf = String::new();
-                            if let Some(mut s) = stderr.take() {
-                                let _ = tokio::time::timeout(
-                                    Duration::from_millis(250),
-                                    s.read_to_string(&mut err_buf),
-                                )
-                                .await;
-                            }
+                            let err_buf = tokio::time::timeout(Duration::from_millis(250), &mut stderr_task)
+                                .await.ok().and_then(Result::ok).unwrap_or_default();
                             let exit = child.wait().await.ok();
                             if let Ok(mut state) = capture().lock() {
                                 if state.generation == generation {
@@ -620,6 +638,7 @@ async fn start_capture(
                 }
             }
         }
+        stderr_task.abort();
         if let Some((app, session_id)) = session {
             let metrics = capture().lock().ok().and_then(|state| {
                 (state.generation == generation)

@@ -20,6 +20,20 @@ fn lock_save_operations() -> Result<MutexGuard<'static, ()>, String> {
 const ARCHIVE_VERSION: u32 = 1;
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+// Base64 expands save data by roughly one third. Leave room for the manifest.
+const MAX_ARCHIVE_BYTES: u64 = 768 * 1024 * 1024;
+
+fn read_bounded(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Could not read backup archive: {e}"))?;
+    if bytes.len() as u64 > limit {
+        return Err("Backup archive exceeds the safety size limit.".into());
+    }
+    Ok(bytes)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveFolderConfig {
@@ -108,11 +122,29 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn load_store() -> SaveManagerStore {
-    fs::read_to_string(store_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn load_store_at(path: &Path) -> Result<SaveManagerStore, String> {
+    match fs::read_to_string(path) {
+        Ok(contents) => serde_json::from_str(&contents).map_err(|error| {
+            format!(
+                "Save Manager index '{}' is invalid. It was left unchanged: {error}",
+                path.display()
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(SaveManagerStore::default())
+        }
+        Err(error) => Err(map_io_error("Could not read Save Manager index", error)),
+    }
+}
+
+fn load_store() -> Result<SaveManagerStore, String> {
+    let mut store = load_store_at(&store_path())?;
+    for detected in detect_known_save_folders() {
+        if !store.configs.iter().any(|c| c.game_id == detected.game_id) {
+            store.configs.push(detected);
+        }
+    }
+    Ok(store)
 }
 
 fn save_store(store: &SaveManagerStore) -> Result<(), String> {
@@ -142,8 +174,8 @@ fn map_io_error(context: &str, err: std::io::Error) -> String {
 
 /// Validates a relative path from an archive to prevent path traversal or absolute writes.
 pub fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
-    if raw.is_empty() || raw.contains('\0') {
-        return Err("Archive contains an empty or null-byte path.".into());
+    if raw.is_empty() || raw.contains('\0') || raw.contains(':') {
+        return Err("Archive contains an empty path or a forbidden character.".into());
     }
     if raw.starts_with('/') || raw.starts_with('\\') {
         return Err(format!("Archive path must be relative: '{raw}'."));
@@ -173,6 +205,41 @@ pub fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
     Ok(clean)
 }
 
+fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
+// Check each existing component before writing, including Windows junctions.
+fn prepare_restore_destination(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let mut current = root.to_path_buf();
+    let mut paths = vec![current.clone()];
+    for component in relative.components() {
+        current.push(component.as_os_str());
+        paths.push(current.clone());
+    }
+    for path in paths {
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if is_link_or_reparse(&meta) => {
+                return Err(format!(
+                    "Restore through a link or junction is blocked: '{}'",
+                    path.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(map_io_error("Could not inspect restore destination", error)),
+        }
+    }
+    Ok(current)
+}
+
 fn collect_files(
     root: &Path,
     dir: &Path,
@@ -187,7 +254,7 @@ fn collect_files(
         let meta = fs::symlink_metadata(&path)
             .map_err(|e| map_io_error(&format!("Could not inspect '{}'", path.display()), e))?;
         // Skip symlinks for safety so backups never follow links outside the save folder.
-        if meta.file_type().is_symlink() {
+        if is_link_or_reparse(&meta) {
             continue;
         }
         if meta.is_dir() {
@@ -311,12 +378,13 @@ fn read_and_validate_archive(
             archive_path.display()
         ));
     }
-    let raw = fs::read(archive_path).map_err(|e| {
+    let file = File::open(archive_path).map_err(|e| {
         map_io_error(
             &format!("Could not read archive '{}'", archive_path.display()),
             e,
         )
     })?;
+    let raw = read_bounded(file, MAX_ARCHIVE_BYTES)?;
     if let Some(expected) = expected_sha256 {
         let actual = sha256_hex(&raw);
         if !actual.eq_ignore_ascii_case(expected) {
@@ -325,11 +393,8 @@ fn read_and_validate_archive(
             );
         }
     }
-    let mut decoder = GzDecoder::new(raw.as_slice());
-    let mut json = Vec::new();
-    decoder
-        .read_to_end(&mut json)
-        .map_err(|e| format!("Backup archive is corrupt or unreadable: {e}"))?;
+    let decoder = GzDecoder::new(raw.as_slice());
+    let json = read_bounded(decoder, MAX_ARCHIVE_BYTES)?;
     let archive: SaveArchive = serde_json::from_slice(&json)
         .map_err(|e| format!("Backup archive manifest is invalid: {e}"))?;
     if archive.version != ARCHIVE_VERSION {
@@ -347,6 +412,9 @@ fn read_and_validate_archive(
         let decoded = STANDARD
             .decode(&f.content_base64)
             .map_err(|e| format!("Corrupt file data for '{}': {e}", f.relative_path))?;
+        if decoded.len() as u64 > MAX_FILE_BYTES {
+            return Err("Backup file exceeds the 128 MiB extraction safety limit.".into());
+        }
         if sha256_hex(&decoded) != f.sha256 {
             return Err(format!(
                 "File checksum mismatch for '{}' inside backup. Restore aborted.",
@@ -379,7 +447,7 @@ pub fn restore_archive_to_folder(
     let count = archive.files.len();
     for f in archive.files {
         let rel = validate_relative_path(&f.relative_path)?;
-        let dest = target_folder.join(rel);
+        let dest = prepare_restore_destination(target_folder, &rel)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| map_io_error("Could not create subdirectory", e))?;
@@ -387,8 +455,11 @@ pub fn restore_archive_to_folder(
         let decoded = STANDARD
             .decode(&f.content_base64)
             .map_err(|e| format!("Decode failed for '{}': {e}", f.relative_path))?;
-        let tmp = dest.with_extension("gccrestore.tmp");
-        let mut out = File::create(&tmp)
+        let tmp = dest.with_file_name(format!(".gccrestore-{}.tmp", uuid::Uuid::new_v4()));
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
             .map_err(|e| map_io_error(&format!("Could not write '{}'", dest.display()), e))?;
         out.write_all(&decoded)
             .map_err(|e| map_io_error(&format!("Could not write '{}'", dest.display()), e))?;
@@ -401,9 +472,9 @@ pub fn restore_archive_to_folder(
     Ok(count)
 }
 
-fn apply_retention(store: &mut SaveManagerStore, game_id: &str, max_keep: usize) {
+fn apply_retention(store: &mut SaveManagerStore, game_id: &str, max_keep: usize) -> Vec<PathBuf> {
     if max_keep == 0 {
-        return;
+        return Vec::new();
     }
     let mut regular_indices: Vec<usize> = store
         .backups
@@ -413,7 +484,7 @@ fn apply_retention(store: &mut SaveManagerStore, game_id: &str, max_keep: usize)
         .map(|(i, _)| i)
         .collect();
     if regular_indices.len() <= max_keep {
-        return;
+        return Vec::new();
     }
     // Sort oldest first so we prune oldest regular backups.
     regular_indices.sort_by_key(|&i| store.backups[i].created_at_epoch_secs);
@@ -421,10 +492,12 @@ fn apply_retention(store: &mut SaveManagerStore, game_id: &str, max_keep: usize)
     let mut remove_indices: Vec<usize> =
         regular_indices.into_iter().take(to_remove_count).collect();
     remove_indices.sort_by(|a, b| b.cmp(a));
+    let mut removed_paths = Vec::new();
     for idx in remove_indices {
         let removed = store.backups.remove(idx);
-        let _ = fs::remove_file(removed.archive_path);
+        removed_paths.push(PathBuf::from(removed.archive_path));
     }
+    removed_paths
 }
 
 #[cfg(target_os = "windows")]
@@ -458,34 +531,24 @@ fn detect_known_save_folders() -> Vec<SaveFolderConfig> {
     Vec::new()
 }
 
-fn build_state() -> SaveManagerState {
-    let mut store = load_store();
-    let mut changed = false;
-    for detected in detect_known_save_folders() {
-        if !store.configs.iter().any(|c| c.game_id == detected.game_id) {
-            store.configs.push(detected);
-            changed = true;
-        }
-    }
-    if changed {
-        let _ = save_store(&store);
-    }
+fn build_state() -> Result<SaveManagerState, String> {
+    let mut store = load_store()?;
     store
         .backups
         .sort_by(|a, b| b.created_at_epoch_secs.cmp(&a.created_at_epoch_secs));
-    SaveManagerState {
+    Ok(SaveManagerState {
         backup_root: backup_root().display().to_string(),
         configs: store.configs,
         backups: store.backups,
         unsupported_note: "Only verified local save directories are auto-detected. Unsupported games must have their save folder added manually. Backups stay local by default.".into(),
-    }
+    })
 }
 
 fn create_backup_internal(
     store: &mut SaveManagerStore,
     config: &SaveFolderConfig,
     reason: &str,
-) -> Result<SaveBackupRecord, String> {
+) -> Result<(SaveBackupRecord, Vec<PathBuf>), String> {
     let id = format!("bkp-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
     let ts = now_epoch_secs();
     let safe_game: String = config
@@ -520,14 +583,30 @@ fn create_backup_internal(
         sha256,
     };
     store.backups.push(record.clone());
-    if reason != "safety-pre-restore" {
-        apply_retention(store, &config.game_id, config.retention_count);
+    let pruned = if reason != "safety-pre-restore" {
+        apply_retention(store, &config.game_id, config.retention_count)
+    } else {
+        Vec::new()
+    };
+    Ok((record, pruned))
+}
+
+fn persist_then_prune(store: &SaveManagerStore, pruned: Vec<PathBuf>) -> Result<(), String> {
+    // Never remove an archive while the on-disk index still references it.
+    save_store(store)?;
+    for path in pruned {
+        if let Err(error) = fs::remove_file(&path) {
+            eprintln!(
+                "Could not remove expired backup '{}': {error}",
+                path.display()
+            );
+        }
     }
-    Ok(record)
+    Ok(())
 }
 
 #[tauri::command]
-pub fn get_save_manager_state() -> SaveManagerState {
+pub fn get_save_manager_state() -> Result<SaveManagerState, String> {
     build_state()
 }
 
@@ -557,7 +636,7 @@ pub fn register_save_folder(
         game_id.trim().to_owned()
     };
     let retention = retention_count.clamp(1, 50);
-    let mut store = load_store();
+    let mut store = load_store()?;
     if let Some(existing) = store.configs.iter_mut().find(|c| c.game_id == id) {
         existing.game_title = title.to_owned();
         existing.folder_path = folder.display().to_string();
@@ -574,38 +653,38 @@ pub fn register_save_folder(
         });
     }
     save_store(&store)?;
-    Ok(build_state())
+    build_state()
 }
 
 #[tauri::command]
 pub fn remove_save_folder(game_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
-    let mut store = load_store();
+    let mut store = load_store()?;
     store.configs.retain(|c| c.game_id != game_id);
     save_store(&store)?;
-    Ok(build_state())
+    build_state()
 }
 
 #[tauri::command]
 pub fn create_save_backup(game_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
-    let mut store = load_store();
+    let mut store = load_store()?;
     let config = store
         .configs
         .iter()
         .find(|c| c.game_id == game_id)
         .cloned()
         .ok_or_else(|| "Save folder configuration not found.".to_owned())?;
-    create_backup_internal(&mut store, &config, "manual")?;
-    save_store(&store)?;
-    Ok(build_state())
+    let (_, pruned) = create_backup_internal(&mut store, &config, "manual")?;
+    persist_then_prune(&store, pruned)?;
+    build_state()
 }
 
 /// Hook for verified game exit — creates an automatic backup if opted in.
 #[tauri::command]
 pub fn auto_backup_on_game_exit(game_id: String) -> Result<Option<SaveBackupRecord>, String> {
     let _guard = lock_save_operations()?;
-    let mut store = load_store();
+    let mut store = load_store()?;
     let Some(config) = store
         .configs
         .iter()
@@ -614,15 +693,15 @@ pub fn auto_backup_on_game_exit(game_id: String) -> Result<Option<SaveBackupReco
     else {
         return Ok(None);
     };
-    let record = create_backup_internal(&mut store, &config, "auto-exit")?;
-    save_store(&store)?;
+    let (record, pruned) = create_backup_internal(&mut store, &config, "auto-exit")?;
+    persist_then_prune(&store, pruned)?;
     Ok(Some(record))
 }
 
 #[tauri::command]
 pub fn restore_save_backup(backup_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
-    let mut store = load_store();
+    let mut store = load_store()?;
     let backup = store
         .backups
         .iter()
@@ -645,6 +724,8 @@ pub fn restore_save_backup(backup_id: String) -> Result<SaveManagerState, String
     let target = Path::new(&config.folder_path);
     if target.is_dir() {
         create_backup_internal(&mut store, &config, "safety-pre-restore")?;
+        // Record the recovery archive before modifying any current save files.
+        save_store(&store)?;
     }
 
     restore_archive_to_folder(
@@ -653,19 +734,19 @@ pub fn restore_save_backup(backup_id: String) -> Result<SaveManagerState, String
         target,
     )?;
     save_store(&store)?;
-    Ok(build_state())
+    build_state()
 }
 
 #[tauri::command]
 pub fn delete_save_backup(backup_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
-    let mut store = load_store();
+    let mut store = load_store()?;
     if let Some(pos) = store.backups.iter().position(|b| b.id == backup_id) {
         let removed = store.backups.remove(pos);
-        let _ = fs::remove_file(removed.archive_path);
         save_store(&store)?;
+        let _ = fs::remove_file(removed.archive_path);
     }
-    Ok(build_state())
+    build_state()
 }
 
 #[cfg(test)]
@@ -679,6 +760,29 @@ mod tests {
     }
 
     #[test]
+    fn archive_reads_are_bounded() {
+        assert_eq!(read_bounded(&b"abcd"[..], 4).unwrap(), b"abcd");
+        assert!(read_bounded(&b"abcde"[..], 4).is_err());
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(b"abcdefgh").unwrap();
+        let compressed = encoder.finish().unwrap();
+        assert!(read_bounded(GzDecoder::new(compressed.as_slice()), 4).is_err());
+    }
+
+    #[test]
+    fn invalid_index_is_reported_and_preserved() {
+        let root = temp_dir("invalid-index");
+        let index = root.join("save_manager.json");
+        assert!(load_store_at(&index).unwrap().backups.is_empty());
+        fs::write(&index, b"{broken").unwrap();
+        assert!(load_store_at(&index)
+            .unwrap_err()
+            .contains("left unchanged"));
+        assert_eq!(fs::read(&index).unwrap(), b"{broken");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn rejects_path_traversal_and_absolute_paths() {
         assert!(validate_relative_path("../evil.txt").is_err());
         assert!(validate_relative_path("a/../../b.txt").is_err());
@@ -686,6 +790,7 @@ mod tests {
         assert!(validate_relative_path(r"\windows\system32").is_err());
         assert!(validate_relative_path(r"C:\secret\save.dat").is_err());
         assert!(validate_relative_path("slot1\0.sav").is_err());
+        assert!(validate_relative_path("slot1/save.dat:stream").is_err());
         assert!(validate_relative_path("slot1/progress.sav").is_ok());
     }
 
@@ -771,7 +876,12 @@ mod tests {
                 make_rec("new", 4, "auto-exit"),
             ],
         };
-        apply_retention(&mut store, "g1", 2);
+        let pruned = apply_retention(&mut store, "g1", 2);
+        assert_eq!(pruned, vec![root.join("old.gz")]);
+        assert!(
+            root.join("old.gz").exists(),
+            "index must be persisted before deleting archives"
+        );
         let ids: Vec<&str> = store.backups.iter().map(|b| b.id.as_str()).collect();
         assert!(ids.contains(&"safety"));
         assert!(ids.contains(&"mid"));

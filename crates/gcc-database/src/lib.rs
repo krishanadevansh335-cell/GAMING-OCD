@@ -72,6 +72,18 @@ impl GameProfile {
 }
 
 impl LocalDatabase {
+    /// Claim a running session only if its recorded owner has not changed.
+    pub fn claim_running_session(
+        &self,
+        session: &GameSessionRecord,
+        previous_details: &serde_json::Value,
+    ) -> Result<bool> {
+        let changed = self.connection.execute(
+            "UPDATE session_records SET details_json = ?1 WHERE id = ?2 AND status = 'running' AND details_json = ?3",
+            params![session.details.to_string(), session.id.to_string(), previous_details.to_string()],
+        ).map_err(database_error)?;
+        Ok(changed == 1)
+    }
     #[cfg(test)]
     fn new() -> Self {
         Self::open_in_memory().expect("in-memory GCC database should initialize")
@@ -1663,6 +1675,10 @@ mod tests {
         session.status = GameSessionStatus::Running;
         session.process_pid = Some(9876);
         db.insert_session(&session).unwrap();
+        let previous = session.details.clone();
+        session.details = serde_json::json!({ "tracking_owner_pid": 42 });
+        assert!(db.claim_running_session(&session, &previous).unwrap());
+        assert!(!db.claim_running_session(&session, &previous).unwrap());
         session.status = GameSessionStatus::Exited;
         session.ended_at = Some(timestamp_now());
         session.playtime_seconds = 61;
