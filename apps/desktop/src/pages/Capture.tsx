@@ -6,7 +6,7 @@ import { useEffectiveReducedMotion } from '../hooks/useEffectiveReducedMotion';
 const CAPTURE_SETTINGS_PLACEHOLDERS = [
   { label: 'Record Gameplay', status: 'Recording controls below', icon: Video },
   { label: 'Instant Replay', status: '(Coming Soon)', icon: RotateCcw },
-  { label: 'Microphone', status: '(Coming Soon)', icon: Mic },
+  { label: 'Microphone', status: 'Recording and voice controls below', icon: Mic },
   { label: 'Overlay', status: '(Coming Soon)', icon: Layers },
 ];
 
@@ -16,7 +16,7 @@ export function CapturePage() {
   return (
     <PageContainer
       title="Capture"
-      subtitle="Record, capture and manage your gameplay (coming soon)."
+      subtitle="Record locally, use OBS, and share your screen in a voice room."
     >
       <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-[1.65fr_1fr] lg:gap-5">
         {/* Main capture preview card */}

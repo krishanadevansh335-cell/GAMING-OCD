@@ -86,7 +86,7 @@ export const App: React.FC = () => {
       case 'compatibility':
         return <CompatibilityPage />;
       case 'capture':
-        return <><CapturePage /><StreamingPage /></>;
+        return <><CapturePage /><StreamingPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
       case 'downloads':
         return <DownloadsPage />;
       case 'performance':
@@ -94,7 +94,7 @@ export const App: React.FC = () => {
       case 'audio':
         return <><AudioStudioPage /><AudioPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
       case 'streaming':
-        return <StreamingPage />;
+        return <StreamingPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} />;
       case 'settings':
         return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'communication':

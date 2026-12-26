@@ -21,7 +21,7 @@ export function AudioStudioPage() {
   return (
     <PageContainer
       title="Audio Studio"
-      subtitle="Advanced audio tools and sound customization (coming soon)."
+      subtitle="Choose audio devices and test input below. Equalizer and spatial effects are still in progress."
     >
       <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-[1.6fr_1fr] lg:gap-5">
         {/* Left main audio preview card */}

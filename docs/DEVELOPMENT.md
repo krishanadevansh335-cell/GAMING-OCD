@@ -9,6 +9,17 @@ Install Node.js 20+, pnpm 12.23.0, Rust 1.90 or later (required by the current T
 ```powershell
 pnpm install
 pnpm --filter desktop dev
+```
+
+If `pnpm` is not on `PATH` but dependencies are already installed, start the browser preview with:
+
+```powershell
+npm run dev:web
+```
+
+Continue with the desktop app and checks using the pinned pnpm version:
+
+```powershell
 pnpm --filter desktop tauri dev
 pnpm --filter desktop typecheck
 pnpm --filter desktop build
@@ -21,7 +32,7 @@ The browser preview does not require native Tauri APIs for the current shell. No
 
 ## Architecture
 
-The React shell owns navigation and visual state. Tauri exposes only a version query; feature IPC should be added only with an approved feature specification. Rust responsibilities are split by modules and crates. SQLite is initialized in Tauri setup through `gcc_database::open_database`, stored in managed application state, and migrated without dropping user data. The initial migration creates only `app_metadata` and `app_settings`.
+The React shell owns navigation and visual state. The Tauri bridge exposes typed commands for library discovery and launch, SQLite-backed favourites and sessions, CPU/RAM metrics, Game Mode configuration, audio, recording, OBS, and local application updates. Browser preview can render the UI, but native discovery, device access, launch, and update installation require the desktop app. Rust responsibilities are split by modules and crates, and SQLite migrations preserve user data.
 
 ## Scope rule
 
