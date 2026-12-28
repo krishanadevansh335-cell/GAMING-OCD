@@ -34,18 +34,18 @@ The UI calls Tauri commands through typed frontend services. Tauri commands vali
 | `apps/desktop/src` | React/TypeScript pages, state, and Tauri services | Shell, library, audio, streaming, performance, settings, and compatibility views exist |
 | `apps/desktop/src-tauri` | Desktop lifecycle and IPC registration | Tauri 2 commands cover games, performance, recording, rooms, audio, and OS routing |
 | `crates/gcc-core` | Shared game, platform, target, and error types | Implemented, with the game data model still being extended |
-| `crates/gcc-library` | Store-specific discovery | Steam, Windows Epic manifests, and Heroic-managed Epic/GOG installs are scanned. Manual and local discovery are not implemented |
+| `crates/gcc-library` | Store-specific discovery | Steam, Windows Epic manifests, Heroic-managed Epic/GOG installs, and user-imported executable installs are available. Store-specific live behavior still needs validation |
 | `crates/gcc-launcher` | Launch and game-session handoff | Steam URI and direct executable strategies exist. Store protocol launches are handed to the registered client by the desktop command |
 | `crates/gcc-game-mode` | Session and reversible process management | Windows process suspension/recovery and configuration exist. Hardware-aware power automation is not complete |
-| `crates/gcc-database` | SQLite persistence | Versioned schema and transactional scan upserts for games, external IDs, installations, launch configs, profiles, preferences, sessions, performance samples, and integration status. Favorite values survive rescans; UI writes and fuller user-managed library state remain to be connected |
-| `crates/gcc-telemetry` | Hardware and frame metrics | Data types exist. GPU sensors and PresentMon-backed frame metrics are not wired |
+| `crates/gcc-database` | SQLite persistence | Versioned schema and transactional scan upserts for games, external IDs, installations, launch configs, profiles, preferences, sessions, performance samples, and integration status. Library favourites and session reads are connected to the UI |
+| `crates/gcc-telemetry` | Hardware and frame metrics | CPU and memory metrics are exposed. GPU sensors and PresentMon-backed frame metrics are not wired |
 | `crates/gcc-compatibility` | Compatibility facts and recommendations | Record types exist. The page still needs a real, sourced catalog integration |
 | `crates/gcc-config` | Windows configuration catalog and safety checks | Catalog validation and power-plan operations exist |
 | `crates/gcc-routing` | Operating-system handoff | Interface exists. Boot-manager scheduling is pending |
 | `platform/windows` | Windows audio, process, power, registry, and NVIDIA adapters | Implemented in several areas, with incomplete sensor/session integration |
 | `platform/linux` | Linux/Bazzite adapter | Minimal stub. Keep outside Windows MVP acceptance |
 
-The desktop also contains voice rooms, screen sharing, recording, OBS detection, and memory cleanup from earlier product work. They remain separate services. The current project prompt excludes custom voice development and memory-cleaner performance claims, so these features are not a foundation for the Windows MVP roadmap. Do not describe memory cleanup as an FPS improvement.
+The desktop also contains LiveKit voice rooms and screen sharing, local recording, OBS detection and controls, and memory cleanup. Voice and screen sharing use the same room panel on Audio and Capture. LiveKit tokens and service configuration, OBS installation, and capture devices are runtime prerequisites. Do not describe memory cleanup as an FPS improvement.
 
 Automatic process suspension, Game Mode power-plan switching, and priority changes are disabled pending recovery hardening. Recovery now keeps the journal when a resume or restore operation fails, so the next startup can retry instead of silently treating recovery as complete. Store protocol launches report handoff status without claiming a tracked game process.
 

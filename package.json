@@ -6,6 +6,7 @@
   "packageManager": "pnpm@12.23.0",
   "scripts": {
     "dev": "pnpm --filter desktop dev",
+    "dev:web": "npm --prefix apps/desktop run dev",
     "build": "pnpm --filter desktop build",
     "tauri": "pnpm --filter desktop tauri",
     "tauri:dev": "pnpm --filter desktop tauri dev",

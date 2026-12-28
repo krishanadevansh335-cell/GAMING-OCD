@@ -19,6 +19,12 @@ import { UpdatePrompt } from '../components/common/UpdatePrompt';
 import { useUpdaterStore } from '../store/useUpdaterStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
 import { onlineVoice } from '../services/onlineVoice';
+import { DiscoverPage } from '../pages/Discover';
+import { SocialPage } from '../pages/Social';
+import { DownloadsPage } from '../pages/Downloads';
+import { AudioStudioPage } from '../pages/AudioStudio';
+import { CapturePage } from '../pages/Capture';
+import { CommunicationPage } from '../pages/Communication/CommunicationPage';
 
 export const App: React.FC = () => {
   const [accountGateOpen, setAccountGateOpen] = useState(false);
@@ -75,19 +81,29 @@ export const App: React.FC = () => {
   const renderActiveTab = () => {
     switch (activeTab) {
       case 'home':
-        return <HomePage />;
+        return <HomePage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'library':
         return <LibraryPage />;
+      case 'discover':
+        return <DiscoverPage />;
+      case 'social':
+        return <SocialPage />;
       case 'compatibility':
         return <CompatibilityPage />;
+      case 'capture':
+        return <><CapturePage /><StreamingPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
+      case 'downloads':
+        return <DownloadsPage />;
       case 'performance':
         return <PerformancePage />;
       case 'audio':
-        return <AudioPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} />;
+        return <><AudioStudioPage /><AudioPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
       case 'streaming':
-        return <StreamingPage />;
+        return <StreamingPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} />;
       case 'settings':
         return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+      case 'communication':
+        return <CommunicationPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       default:
         return <LibraryPage />;
     }

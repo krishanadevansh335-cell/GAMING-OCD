@@ -12,6 +12,7 @@ dotenvy = "0.15"
 gcc-communication = { path = "../../crates/gcc-communication" }
 rand = "0.8"
 serde_json = { workspace = true }
+serde = { workspace = true }
 sha2 = "0.10"
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "migrate", "macros"] }
 tokio = { workspace = true }

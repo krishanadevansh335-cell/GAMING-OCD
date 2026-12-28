@@ -18,6 +18,12 @@ cargo run -p communication-server
 
 SQL migrations are embedded from `services/communication-server/migrations/` and run at server startup. The desktop defaults to `http://127.0.0.1:47832`. Set `GCC_COMMUNICATION_URL` before launching the desktop to use another endpoint.
 
+## Communities and messaging
+
+Migration `0003_communities_messaging.sql` adds private communities, membership and roles, text channels/categories, channel permission overrides, expiring/revocable invite codes, friendships and blocks, direct/group conversations, persistent messages, replies, reactions, read markers, moderation reports, notifications, and notification preferences. The authenticated REST routes are mounted at `/v1`; authenticated WebSocket social events use `/v1/events`. The desktop Communication Center calls these routes through Tauri IPC so the session token stays in the desktop process.
+
+The server checks membership, roles, channel permissions, and direct-message membership on every protected operation. Blocking either side prevents access to their direct conversation and filters its realtime events. The experimental legacy room relay remains separate.
+
 ## Verify
 
 ```powershell
@@ -27,4 +33,13 @@ curl http://127.0.0.1:47832/v1/health
 
 To run the registration/login/profile/logout round-trip test against an isolated PostgreSQL database, set `TEST_DATABASE_URL` to that database and run `cargo test -p communication-server registration_login_profile_and_logout_round_trip`. The test creates and removes one uniquely named user. Without `TEST_DATABASE_URL`, that DB-backed test reports a skip; the other server tests do not require PostgreSQL.
 
-The initial service is for local development. It has no TLS termination, public hosting configuration, email verification, password reset, or account deletion workflow. Keep it bound to loopback; use a TLS reverse proxy and a deliberate deployment security review before making it reachable outside development. The legacy room relay is independent and experimental.
+The two-client community/WebSocket integration test also needs an isolated PostgreSQL database:
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgres://gcc:gcc_local_dev@127.0.0.1:54329/gcc_communication'
+cargo test -p communication-server two_authenticated_clients_receive_persisted_community_messages -- --ignored
+```
+
+Both database integration tests migrate the configured test database and create temporary users. Use a disposable database, not a production database. The tests are ignored by the normal test run because they require a database and remove their own test users.
+
+The initial service is for local development. It has no TLS termination, public hosting configuration, email verification, password reset, account deletion, federation, durable event outbox, cross-instance WebSocket fanout, or rate limiting. Moderation is community-scoped; platform-wide moderation and reporting for private direct conversations are not included. Keep it bound to loopback; use a TLS reverse proxy and a deliberate deployment security review before making it reachable outside development. The legacy room relay is independent and experimental.

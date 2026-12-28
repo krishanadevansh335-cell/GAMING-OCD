@@ -62,6 +62,7 @@ pub fn run() {
             commands::communication::communication_restore_session,
             commands::communication::communication_storage_warning,
             commands::communication::communication_update_profile,
+            commands::communication::communication_api_request,
             commands::communication::communication_connection_status,
             commands::communication::online_voice_request,
             commands::communication::online_squad_action,

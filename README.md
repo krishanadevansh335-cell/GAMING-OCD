@@ -96,6 +96,9 @@ pnpm install
 # Run frontend in browser preview mode
 pnpm --filter desktop dev
 
+# Browser preview without pnpm on PATH (requires installed node_modules)
+npm run dev:web
+
 # Launch desktop app with Tauri 2
 pnpm --filter desktop tauri dev
 ```

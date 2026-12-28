@@ -20,7 +20,8 @@ export function Shell({ children, onConnectAccount }: { children: ReactNode; onC
   const storageWarning = useCommunicationStore(s => s.storageWarning);
   const accountLoading = useCommunicationStore(s => s.loading);
   const [pinned, setPinned] = useState(() => {
-    try { return localStorage.getItem('gcc.sidebar.pinned') !== 'false'; } catch { return true; }
+    // v2 starts compact so stale v1 defaults do not hide the hover animation.
+    try { return localStorage.getItem('gcc.sidebar.pinned.v2') === 'true'; } catch { return false; }
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -48,7 +49,7 @@ export function Shell({ children, onConnectAccount }: { children: ReactNode; onC
 
   function togglePin() {
     setPinned(value => {
-      try { localStorage.setItem('gcc.sidebar.pinned', String(!value)); } catch { /* Storage unavailable. */ }
+      try { localStorage.setItem('gcc.sidebar.pinned.v2', String(!value)); } catch { /* Storage unavailable. */ }
       return !value;
     });
   }
