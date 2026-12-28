@@ -24,6 +24,9 @@ interface SidebarProps {
 }
 
 export function Sidebar({ active, pinned, mobileOpen, onNavigate, onPin, onClose }: SidebarProps) {
+  const mainNavItems = navItems.filter(({ id }) => id !== 'downloads' && id !== 'settings');
+  const utilityNavItems = navItems.filter(({ id }) => id === 'downloads' || id === 'settings');
+
   return (
     <>
       {mobileOpen && <button aria-label="Close navigation" className="gcc-mobile-scrim" onClick={onClose} />}
@@ -39,8 +42,8 @@ export function Sidebar({ active, pinned, mobileOpen, onNavigate, onPin, onClose
             </button>
             <button className="gcc-mobile-close" onClick={onClose} aria-label="Close navigation"><X size={18} /></button>
           </div>
-          <nav className="gcc-nav">
-            {navItems.map(({ id, label, icon: Icon }) => (
+          <nav className="gcc-nav gcc-nav-main" aria-label="Main navigation">
+            {mainNavItems.map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => onNavigate(id)} title={label} aria-label={label}
                 aria-current={active === id ? 'page' : undefined} className={`gcc-nav-item ${active === id ? 'is-active' : ''}`}>
                 <Icon size={19} strokeWidth={1.9} className="gcc-nav-icon" />
@@ -49,6 +52,15 @@ export function Sidebar({ active, pinned, mobileOpen, onNavigate, onPin, onClose
             ))}
           </nav>
           <div className="gcc-sidebar-version"><span className="gcc-status-dot" /><span className="gcc-sidebar-label">GAMING-OCD · v0.1</span></div>
+          <nav className="gcc-nav gcc-nav-utility" aria-label="Utility navigation">
+            {utilityNavItems.map(({ id, label, icon: Icon }) => (
+              <button key={id} onClick={() => onNavigate(id)} title={label} aria-label={label}
+                aria-current={active === id ? 'page' : undefined} className={`gcc-nav-item ${active === id ? 'is-active' : ''}`}>
+                <Icon size={19} strokeWidth={1.9} className="gcc-nav-icon" />
+                <span className="gcc-sidebar-label">{label}</span>
+              </button>
+            ))}
+          </nav>
         </aside>
       </div>
     </>

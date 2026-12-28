@@ -21,12 +21,13 @@ type NotificationList = { items: { payload: Record<string, unknown> }[] };
 
 function gameArtwork(game: Game | undefined, kind: 'hero' | 'cover') {
   if (!game) return undefined;
+  const steamId = game.provider_game_id.provider === 'steam'
+    ? encodeURIComponent(game.provider_game_id.external_id)
+    : undefined;
+  if (kind === 'cover' && steamId) return `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/library_600x900.jpg`;
   if (game.banner_image) return game.banner_image;
-  if (game.provider_game_id.provider !== 'steam') return undefined;
-  const id = encodeURIComponent(game.provider_game_id.external_id);
-  return kind === 'hero'
-    ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`
-    : `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`;
+  if (!steamId) return undefined;
+  return `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamId}/library_hero.jpg`;
 }
 
 function durationLabel(seconds: number) {
@@ -210,6 +211,11 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
   return (
     <div className={`gcc-dashboard ${socialOpen ? '' : 'is-social-collapsed'}`}>
       <main className="gcc-dashboard-main">
+        <AnimatePresence initial={false}>
+          {heroImage && <motion.div key={`ambient-${heroImage}`} className="gcc-dash-ambient" aria-hidden="true"
+            initial={reducedMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={reducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0 : .65 }} style={{ backgroundImage: `url("${heroImage}")` }} />}
+        </AnimatePresence>
         <section className="gcc-dash-hero" aria-label="Featured game">
           {heroImage && <motion.div key={heroImage} className="gcc-dash-hero-art" aria-hidden="true"
             initial={reducedMotion ? false : { opacity: 0, scale: 1.04 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: .75 }}

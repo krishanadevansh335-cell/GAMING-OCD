@@ -40,9 +40,10 @@
   font-size: 12px;
 }
 .gcc-dashboard.is-social-collapsed { grid-template-columns: minmax(0, 1fr) 42px; }
-.gcc-dashboard-main { min-width: 0; display: grid; grid-template-rows: minmax(230px, 1.35fr) auto minmax(150px, .8fr); gap: 11px; }
+.gcc-dashboard-main { position: relative; isolation: isolate; min-width: 0; display: grid; grid-template-rows: minmax(230px, 1.35fr) auto minmax(150px, .8fr); gap: 11px; }
+.gcc-dash-ambient { position: absolute; z-index: -1; inset: -18px -18px -38px; pointer-events: none; background-position: center 28%; background-size: cover; filter: blur(42px) saturate(1.22); opacity: .42; transform: scale(1.06); mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%); }
 .gcc-dash-hero { min-height: 230px; position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; border: 1px solid #8f4148; border-radius: 13px; background: linear-gradient(120deg, #5e0c12, #2b080d 72%); box-shadow: 0 12px 28px #10020375; }
-.gcc-dash-hero-art { position: absolute; z-index: -2; inset: 0; background-position: center 40%; background-size: cover; transform-origin: center; }
+.gcc-dash-hero-art { position: absolute; z-index: -2; inset: -8px; background-position: center 40%; background-size: cover; filter: blur(5px) saturate(.92); transform-origin: center; }
 .gcc-dash-hero-shade { position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, #260609f2 0%, #30090dc9 32%, #3a090c58 63%, #23060913 100%), linear-gradient(0deg, #230609b5, transparent 53%); }
 .gcc-dash-hero-copy { width: min(58%, 560px); padding: 25px 28px; }
 .gcc-dash-tags { display: flex; gap: 7px; margin-bottom: 10px; }

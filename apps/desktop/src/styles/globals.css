@@ -82,7 +82,9 @@
 .gcc-pin, .gcc-mobile-close { flex: 0 0 auto; color: var(--gcc-muted); border: 1px solid var(--gcc-border); border-radius: 8px; padding: 3px 8px; }
 .gcc-pin:hover, .gcc-mobile-close:hover { color: var(--gcc-bright); }
 .gcc-mobile-close, .gcc-menu-button, .gcc-mobile-scrim { display: none; }
-.gcc-nav { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; overflow-x: hidden; flex: 1; }
+.gcc-nav { display: flex; flex-direction: column; gap: 5px; overflow-x: hidden; }
+.gcc-nav-main { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+.gcc-nav-utility { flex: 0 0 auto; padding-top: 10px; border-top: 1px solid var(--gcc-border); }
 .gcc-nav-item {
   display: flex; align-items: center; gap: 13px; width: 100%; min-height: 42px;
   padding: 0 14px; border: 1px solid transparent; border-radius: 10px;
