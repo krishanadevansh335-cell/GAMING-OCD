@@ -75,6 +75,7 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
   if (!Number.isSafeInteger(ipLimitValue) || ipLimitValue < 1 || ipLimitValue > 100000)
     throw new Error('Invalid voice IP rate limit.');
   const ipLimit = createLimiter(ipLimitValue);
+  const diagnosticLimit = createLimiter(1, 30000);
   const livekit = new RoomServiceClient(c.url.replace(/^wss:/, 'https:'), c.key, c.secret);
   return createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -98,13 +99,16 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
     if (!session) return reply(401, { error: 'Authentication required.' });
     const sessionKey = createHash('sha256').update(session).digest('hex');
     if (!limit('session:' + sessionKey)) return reply(429, { error: 'Too many requests.' });
+    let stage = 'communication-authorization';
     const authorized = async path => {
+      stage = 'communication-authorization';
       const response = await fetch(c.auth + path, {
         headers: { authorization: 'Bearer ' + session }, signal: AbortSignal.timeout(5000), redirect: 'error',
       });
       if (!response.ok) {
         const error = new Error('Authorization failed.');
         error.status = [401, 403, 404].includes(response.status) ? response.status : 503;
+        error.upstreamStatus = response.status;
         throw error;
       }
       return response.json();
@@ -112,6 +116,7 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
     try {
       if (req.method === 'GET' && req.url === '/rooms') {
         const { rooms } = await authorized('/v1/voice/rooms');
+        stage = 'livekit-room-presence';
         const result = await Promise.all(rooms.map(async room => {
           let participants = [];
           try { participants = (await livekit.listParticipants(room.roomName)).map(p => ({ identity: p.identity, name: p.name || p.identity })); }
@@ -139,6 +144,15 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
         canPublishSources: [TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] });
       return reply(200, { serverUrl: c.url, token: await token.toJwt(), identity: grant.identity });
     } catch (error) {
+      // Log only fixed stage names and bounded status codes. Never log tokens,
+      // credentials, request headers, URLs, or raw upstream error messages.
+      const status = Number.isInteger(error?.status) ? error.status : undefined;
+      const code = ['not_found', 'unauthenticated', 'permission_denied', 'unavailable', 'deadline_exceeded'].includes(error?.code)
+        ? error.code : undefined;
+      const kind = ['AbortError', 'TimeoutError', 'TypeError'].includes(error?.name) ? error.name : undefined;
+      const upstreamStatus = Number.isInteger(error?.upstreamStatus) ? error.upstreamStatus : undefined;
+      if (diagnosticLimit(JSON.stringify([stage, status, code, kind, upstreamStatus])))
+        console.error('Voice request failed', { stage, status, upstreamStatus, code, kind });
       return reply([401, 403, 404].includes(error?.status) ? error.status : 503, { error: 'Voice service request failed.' });
     }
   });
