@@ -1,0 +1,61 @@
+# Free-tier evaluation only. Creating this Blueprint provisions services.
+services:
+  - type: web
+    name: gaming-ocd-neel-communication
+    runtime: docker
+    branch: NEEL
+    region: singapore
+    plan: free
+    autoDeployTrigger: 'off'
+    dockerfilePath: ./infrastructure/online/Communication.Dockerfile
+    dockerContext: .
+    healthCheckPath: /v1/health
+    envVars:
+      - fromGroup: gaming-ocd-neel-voice-shared
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gaming-ocd-neel-db
+          property: connectionString
+      - key: RUST_LOG
+        value: communication_server=info,tower_http=warn
+
+  - type: web
+    name: gaming-ocd-neel-voice
+    runtime: docker
+    branch: NEEL
+    region: singapore
+    plan: free
+    autoDeployTrigger: 'off'
+    dockerfilePath: ./infrastructure/online/Voice.Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: gaming-ocd-neel-voice-shared
+      - key: COMMUNICATION_URL
+        fromService:
+          name: gaming-ocd-neel-communication
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: VOICE_BIND_HOST
+        value: 0.0.0.0
+      - key: VOICE_IP_REQUESTS_PER_MINUTE
+        value: '6000'
+
+databases:
+  - name: gaming-ocd-neel-db
+    region: singapore
+    plan: free
+    postgresMajorVersion: '17'
+    ipAllowList: []
+
+envVarGroups:
+  - name: gaming-ocd-neel-voice-shared
+    envVars:
+      - key: VOICE_REVOCATION_SECRET
+        generateValue: true

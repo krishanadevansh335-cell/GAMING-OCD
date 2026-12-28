@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod push_to_talk;
 #[cfg(windows)]
 pub mod screen_capture;
 pub mod loopback_poc;

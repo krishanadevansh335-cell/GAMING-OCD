@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { createLocalAudioTrack, LocalAudioTrack, Participant, RemoteTrackPublication, Room, RoomEvent, ScreenSharePresets, Track, VideoQuality } from 'livekit-client';
+import { createLocalAudioTrack, LocalAudioTrack, Participant, RemoteTrackPublication, Room, RoomEvent, ScreenSharePresets, Track, VideoPreset, VideoQuality } from 'livekit-client';
 import { readAudioPreferences, saveAudioPreferences } from '../../services/audioPreferences';
 import { runLoopbackPoc } from './loopbackPoc';
-import { createSharedBufferTrack, nativeWindowSharing, startWindowVideo, stopWindowVideo, windowVideoActive } from './windowVideoCapture';
+import { createSharedBufferTrack, nativeWindowSharing, readWindowVideoStats, startWindowVideo, stopWindowVideo } from './windowVideoCapture';
 import { effectiveMicEnabled, nextDeafenState, VoiceConnectionStatus } from './voiceState';
+import { readTalkSettings, saveTalkSettings, supportsPushToTalk, type TalkSettings } from './pushToTalk';
+import { applyListenerAudioLevel, defaultListenerAudio, listenerAudioKey, type ListenerAudioLevel } from './listenerAudio';
+import { onlineVoice, requestOnlineVoice } from '../../services/onlineVoice';
+
+let nextTalkWatch = 0;
+const screenPreview = new VideoPreset(640, 360, 650_000, 30, 'medium');
 
 export interface VoiceMember {
   identity: string;
@@ -20,6 +27,7 @@ export interface VoiceScreenShare {
   identity: string;
   name: string;
   isLocal: boolean;
+  hasAudio: boolean;
   track: Track | null;
   publication: RemoteTrackPublication | null;
 }
@@ -79,6 +87,14 @@ function microphoneOptions() {
   return { noiseSuppression, ...(input ? { deviceId: { exact: input } } : {}) };
 }
 
+const audioDeviceKinds = { input: 'audioinput', output: 'audiooutput' } as const;
+type AudioDeviceChoice = keyof typeof audioDeviceKinds;
+type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+
+function deviceMissing(error: unknown) {
+  return error instanceof DOMException && ['NotFoundError', 'OverconstrainedError'].includes(error.name);
+}
+
 async function applyMicNoiseSuppression(track: LocalAudioTrack, enabled: boolean) {
   const mediaTrack = track.mediaStreamTrack;
   if (mediaTrack.readyState !== 'live' || mediaTrack.getSettings().noiseSuppression === enabled) return;
@@ -91,6 +107,7 @@ export function useVoiceRoom() {
   const soundCapture = useRef<AbortController | null>(null);
   const windowShare = useRef<AbortController | null>(null);
   const [windowShareStarting, setWindowShareStarting] = useState(false);
+  const [sharePerformance, setSharePerformance] = useState('');
   const [windowPickerOpen, setWindowPickerOpen] = useState(false);
   const pocGrant = useRef(false);
   const [soundStatus, setSoundStatus] = useState('');
@@ -101,9 +118,86 @@ export function useVoiceRoom() {
     setWindowPickerOpen(false);
   }, [stopSoundPoc]);
   const roomRef = useRef<Room | null>(null);
+  const onlineRoomRef = useRef<string | null>(null);
   const joiningRef = useRef(false);
   const generationRef = useRef(0);
   const microphoneRef = useRef<LocalAudioTrack | null>(null);
+  const [audioDevices, setAudioDevices] = useState(() => {
+    const { input, output } = readAudioPreferences();
+    return { input, output };
+  });
+  const [audioDeviceNotice, setAudioDeviceNotice] = useState('');
+  const audioDeviceQueues = useRef({ input: Promise.resolve(), output: Promise.resolve() });
+  const outputSelectionSupported = typeof HTMLAudioElement !== 'undefined' && 'setSinkId' in HTMLAudioElement.prototype;
+  const rememberDevice = useCallback((kind: AudioDeviceChoice, id: string) => {
+    saveAudioPreferences({ [kind]: id });
+    setAudioDevices(current => ({ ...current, [kind]: id }));
+  }, []);
+  const changeAudioDevice = useCallback((kind: AudioDeviceChoice, id: string, missingId?: string) => {
+    const name = kind === 'input' ? 'microphone' : 'speaker';
+    const apply = async (idToApply: string) => {
+      if (kind === 'input') {
+        const room = roomRef.current;
+        const published = room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+        const microphone = published ?? microphoneRef.current;
+        if (microphone) {
+          const selected = await microphone.setDeviceId({ exact: idToApply || 'default' });
+          if (!selected && idToApply) throw new Error('The selected microphone is unavailable.');
+        }
+      } else if (outputSelectionSupported) {
+        const elements = Array.from(attachedRef.current.values()).flat();
+        const results = await Promise.allSettled(elements.map(element => (element as SinkAudio).setSinkId!(idToApply)));
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
+      }
+    };
+    const operation = audioDeviceQueues.current[kind].then(async () => {
+      if (missingId !== undefined && readAudioPreferences()[kind] !== missingId) return;
+      rememberDevice(kind, id);
+      setAudioDeviceNotice(missingId ? `The selected ${name} was disconnected. Using System default.` : '');
+      try {
+        await apply(id);
+      } catch {
+        if (id) {
+          rememberDevice(kind, '');
+          try {
+            await apply('');
+            setAudioDeviceNotice(`Could not use the selected ${name}. Using System default.`);
+            return;
+          } catch { /* Report the default failure below. */ }
+        }
+        setAudioDeviceNotice(`Could not switch to the system default ${name}.`);
+      }
+    });
+    audioDeviceQueues.current[kind] = operation.catch(() => {});
+    return operation;
+  }, [outputSelectionSupported, rememberDevice]);
+  const reconcileAudioDevices = useCallback(async (devices: MediaDeviceInfo[], deviceChanged = false) => {
+    const prefs = readAudioPreferences();
+    await Promise.all((['input', 'output'] as const).map(async kind => {
+      const id = prefs[kind];
+      if (!id || id === 'default') return;
+      const available = devices.filter(device => device.kind === audioDeviceKinds[kind]);
+      if (available.some(device => device.deviceId === id || !device.deviceId)) return;
+      // Before permission is granted enumeration can omit entire device kinds.
+      if (!available.length && !deviceChanged) return;
+      await changeAudioDevice(kind, '', id);
+    }));
+  }, [changeAudioDevice]);
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media) return;
+    let active = true;
+    const refresh = (deviceChanged: boolean) => {
+      void media.enumerateDevices().then(devices => {
+        if (active) void reconcileAudioDevices(devices, deviceChanged);
+      }).catch(() => {});
+    };
+    const onDeviceChange = () => refresh(true);
+    refresh(false);
+    media.addEventListener('devicechange', onDeviceChange);
+    return () => { active = false; media.removeEventListener('devicechange', onDeviceChange); };
+  }, [reconcileAudioDevices]);
   const [noiseSuppression, setNoiseSuppressionPreference] = useState(() => readAudioPreferences().noiseSuppression);
   const [noiseSuppressionPending, setNoiseSuppressionPending] = useState(false);
   const [noiseSuppressionError, setNoiseSuppressionError] = useState('');
@@ -133,6 +227,8 @@ export function useVoiceRoom() {
     }
   }, [noiseSuppressionSupported]);
   const attachedRef = useRef<Map<string, HTMLAudioElement[]>>(new Map());
+  const listenerAudioRef = useRef(new Map<string, ListenerAudioLevel>());
+  const [listenerAudio, setListenerAudio] = useState(listenerAudioRef.current);
   const shareSyncTimerRef = useRef<number | null>(null);
   const requestedScreenShareSidsRef = useRef<Set<string>>(new Set());
   const mutedRef = useRef(false);
@@ -141,9 +237,49 @@ export function useVoiceRoom() {
   const [members, setMembers] = useState<VoiceMember[]>([]);
   const [muted, setMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
+  const applyListenerAudio = useCallback((element: HTMLAudioElement) => {
+    const key = element.dataset.listenerAudio;
+    const level = (key && listenerAudioRef.current.get(key)) || defaultListenerAudio;
+    applyListenerAudioLevel(element, level, deafenedRef.current);
+  }, []);
+  const changeListenerAudio = useCallback((key: string, change: Partial<ListenerAudioLevel>) => {
+    const next = new Map(listenerAudioRef.current);
+    const existing = next.get(key) ?? defaultListenerAudio;
+    next.set(key, {
+      volume: change.volume === undefined || !Number.isFinite(change.volume)
+        ? existing.volume : Math.max(0, Math.min(100, change.volume)),
+      muted: change.muted ?? existing.muted,
+    });
+    listenerAudioRef.current = next;
+    setListenerAudio(next);
+    for (const elements of attachedRef.current.values()) {
+      for (const element of elements) {
+        if (element.dataset.listenerAudio === key) applyListenerAudio(element);
+      }
+    }
+  }, [applyListenerAudio]);
+  const [talkSettings, setTalkSettings] = useState(readTalkSettings);
+  const talkSettingsRef = useRef(talkSettings);
+  const heldRef = useRef(false);
+  const [talkHeld, setTalkHeld] = useState(false);
+  const [talkSetupOpen, setTalkSetupOpen] = useState(false);
+  const talkSetupRef = useRef(false);
+  const micQueue = useRef(Promise.resolve());
+  const canTransmit = useCallback(() => effectiveMicEnabled(mutedRef.current, deafenedRef.current)
+    && (talkSettingsRef.current.mode === 'activity' || (heldRef.current && !talkSetupRef.current)), []);
+  const closeTalkGate = useCallback(() => {
+    heldRef.current = false;
+    setTalkHeld(false);
+    if (talkSettingsRef.current.mode === 'push-to-talk') {
+      const track = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+      if (track) track.mediaStreamTrack.enabled = false;
+    }
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [screenShares, setScreenShares] = useState<VoiceScreenShare[]>([]);
+  const [fullHdCapture, setFullHdCapture] = useState(false);
+  const [screenContentHint, setScreenContentHint] = useState<'motion' | 'detail'>('motion');
   const [focusedShareId, setFocusedShareId] = useState<string | null>(null);
 
   const syncMembers = useCallback((room: Room, speakers = new Set(room.activeSpeakers.map(p => p.identity))) => {
@@ -165,6 +301,7 @@ export function useVoiceRoom() {
   const syncScreenShares = useCallback((room: Room) => {
     const shares: VoiceScreenShare[] = [];
     const collect = (participant: Participant, local: boolean) => {
+      const hasAudio = !!participant.getTrackPublication(Track.Source.ScreenShareAudio);
       for (const publication of participant.videoTrackPublications.values()) {
         if (publication.source !== Track.Source.ScreenShare) continue;
         const remotePublication = local ? null : publication as RemoteTrackPublication;
@@ -173,7 +310,7 @@ export function useVoiceRoom() {
           remotePublication.setSubscribed(true);
           remotePublication.setVideoQuality(VideoQuality.LOW);
         }
-        shares.push({ id: publication.trackSid || `${participant.identity}-screen`, identity: participant.identity, name: participant.name || participant.identity, isLocal: local, track: publication.track ?? null, publication: remotePublication });
+        shares.push({ id: publication.trackSid || `${participant.identity}-screen`, identity: participant.identity, name: participant.name || participant.identity, isLocal: local, hasAudio, track: publication.track ?? null, publication: remotePublication });
       }
     };
     collect(room.localParticipant, true);
@@ -181,7 +318,7 @@ export function useVoiceRoom() {
     setScreenShares(current => {
       const unchanged = current.length === shares.length && current.every((share, index) => {
         const next = shares[index];
-        return share.id === next.id && share.name === next.name && share.track === next.track && share.publication === next.publication;
+        return share.id === next.id && share.name === next.name && share.hasAudio === next.hasAudio && share.track === next.track && share.publication === next.publication;
       });
       return unchanged ? current : shares;
     });
@@ -189,6 +326,8 @@ export function useVoiceRoom() {
   }, []);
 
   const cleanup = useCallback(async () => {
+    onlineRoomRef.current = null;
+    closeTalkGate();
     stopWindowShare();
     pocGrant.current = false;
     generationRef.current += 1;
@@ -213,7 +352,7 @@ export function useVoiceRoom() {
     setStatus('disconnected');
     setPlaybackBlocked(false);
     joiningRef.current = false;
-  }, [stopWindowShare]);
+  }, [closeTalkGate, stopWindowShare]);
 
   const join = useCallback(async (roomName: string) => {
     if (joiningRef.current || roomRef.current) return;
@@ -230,8 +369,17 @@ export function useVoiceRoom() {
         setMuted(true);
       } else {
         try {
-          microphone = await createLocalAudioTrack(microphoneOptions());
+          const requestedInput = readAudioPreferences().input;
+          try {
+            microphone = await createLocalAudioTrack(microphoneOptions());
+          } catch (cause) {
+            if (!requestedInput || !deviceMissing(cause)) throw cause;
+            await changeAudioDevice('input', '', requestedInput);
+            microphone = await createLocalAudioTrack(microphoneOptions());
+          }
           microphoneRef.current = microphone;
+          const currentInput = readAudioPreferences().input;
+          if (requestedInput !== currentInput) await changeAudioDevice('input', currentInput);
         } catch (cause) {
           mutedRef.current = true;
           setMuted(true);
@@ -239,22 +387,35 @@ export function useVoiceRoom() {
         }
       }
       if (generation !== generationRef.current) { microphone?.stop(); return; }
-      const response = await fetch(import.meta.env.VITE_VOICE_TOKEN_URL || 'http://127.0.0.1:8787/token', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ roomName, participantName: 'GCC Player' }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(body.error || `Token service returned ${response.status}.`);
+      let credentials: TokenResponse;
+      if (onlineVoice) {
+        credentials = await requestOnlineVoice<TokenResponse>(roomName);
+      } else {
+        const response = await fetch(import.meta.env.VITE_VOICE_TOKEN_URL || 'http://127.0.0.1:8787/token', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ roomName, participantName: 'GCC Player' }),
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({})) as { error?: string };
+          throw new Error(body.error || `Token service returned ${response.status}.`);
+        }
+        credentials = await response.json() as TokenResponse;
       }
-      const { serverUrl, token, screenShareAudioPoc } = await response.json() as TokenResponse;
+      const { serverUrl, token, screenShareAudioPoc } = credentials;
       if (generation !== generationRef.current) return;
-      pocGrant.current = screenShareAudioPoc === 'NEEL';
-      const room = new Room({ adaptiveStream: true, dynacast: true });
+      if (onlineVoice) onlineRoomRef.current = roomName;
+      pocGrant.current = onlineVoice || screenShareAudioPoc === 'NEEL';
+      // Screen-share layers are selected explicitly by the tile and focus controls.
+      // WebView2's automatic element-size cap can otherwise prevent Full HD playback.
+      const room = new Room({ adaptiveStream: false, dynacast: true });
       roomRef.current = room;
-      room.on(RoomEvent.Reconnecting, () => setStatus('reconnecting'));
+      room.on(RoomEvent.Reconnecting, () => {
+        closeTalkGate();
+        setStatus('reconnecting');
+      });
       room.on(RoomEvent.Reconnected, () => { setStatus('connected'); syncMembers(room); syncScreenShares(room); });
       room.on(RoomEvent.Disconnected, () => {
+        if (roomRef.current === room) closeTalkGate();
         if (roomRef.current === room) stopWindowShare();
         if (shareSyncTimerRef.current !== null) {
           window.clearInterval(shareSyncTimerRef.current);
@@ -292,16 +453,16 @@ export function useVoiceRoom() {
       room.on(RoomEvent.TrackPublished, publication => {
         if (publication.source === Track.Source.ScreenShare) {
           void (publication as RemoteTrackPublication).setVideoQuality(VideoQuality.LOW);
-          syncScreenShares(room);
         }
+        if (publication.source === Track.Source.ScreenShare || publication.source === Track.Source.ScreenShareAudio) syncScreenShares(room);
         syncMembers(room);
       });
       room.on(RoomEvent.TrackUnpublished, publication => {
-        if (publication.source === Track.Source.ScreenShare) syncScreenShares(room);
+        if (publication.source === Track.Source.ScreenShare || publication.source === Track.Source.ScreenShareAudio) syncScreenShares(room);
         syncMembers(room);
       });
       room.on(RoomEvent.ActiveSpeakersChanged, speakers => syncMembers(room, new Set(speakers.map(p => p.identity))));
-      room.on(RoomEvent.TrackSubscribed, (track, publication) => {
+      room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
         if (publication.source === Track.Source.ScreenShare) {
           syncScreenShares(room);
           return;
@@ -309,15 +470,31 @@ export function useVoiceRoom() {
         if (track.kind !== Track.Kind.Audio) return;
         const element = track.attach();
         element.autoplay = true;
-        element.muted = deafenedRef.current;
+        const channel = publication.source === Track.Source.ScreenShareAudio ? 'stream'
+          : publication.source === Track.Source.Microphone ? 'voice' : null;
+        if (channel) element.dataset.listenerAudio = listenerAudioKey(channel, participant.identity);
+        applyListenerAudio(element);
         element.dataset.voiceTrack = publication.trackSid;
         document.body.appendChild(element);
         attachedRef.current.set(publication.trackSid, [...(attachedRef.current.get(publication.trackSid) ?? []), element]);
-        const { output } = readAudioPreferences();
-        const sinkAudio = element as HTMLAudioElement & { setSinkId?: (deviceId: string) => Promise<void> };
-        const playback = output && output !== 'default' && sinkAudio.setSinkId
-          ? sinkAudio.setSinkId(output).then(() => element.play())
-          : element.play();
+        if (channel === 'stream') syncScreenShares(room);
+        const routing = audioDeviceQueues.current.output.then(async () => {
+          if (!element.isConnected) return;
+          const { output } = readAudioPreferences();
+          const sink = element as SinkAudio;
+          if (output && sink.setSinkId) {
+            try {
+              await sink.setSinkId(output);
+            } catch {
+              return output;
+            }
+          }
+        });
+        audioDeviceQueues.current.output = routing.then(() => {}, () => {});
+        const playback = routing.then(async failedOutput => {
+          if (failedOutput) await changeAudioDevice('output', '', failedOutput);
+          if (element.isConnected) await element.play();
+        });
         void playback.then(() => setPlaybackBlocked(false)).catch(() => setPlaybackBlocked(true));
       });
       room.on(RoomEvent.TrackUnsubscribed, (track, publication) => { removeTrackElements(track); if (publication.source === Track.Source.ScreenShare) syncScreenShares(room); });
@@ -340,8 +517,9 @@ export function useVoiceRoom() {
       }, 1000);
       if (microphone) {
         try {
+          if (!canTransmit()) await microphone.mute();
           await room.localParticipant.publishTrack(microphone);
-          if (!effectiveMicEnabled(mutedRef.current, deafenedRef.current)) await microphone.mute();
+          if (!canTransmit()) await microphone.mute();
         } catch (cause) {
           microphone.stop();
           microphoneRef.current = null;
@@ -357,7 +535,7 @@ export function useVoiceRoom() {
     } finally {
       if (generation === generationRef.current) joiningRef.current = false;
     }
-  }, [cleanup, noiseSuppressionSupported, removeTrackElements, stopSoundPoc, stopWindowShare, syncMembers, syncScreenShares]);
+  }, [applyListenerAudio, canTransmit, changeAudioDevice, cleanup, closeTalkGate, noiseSuppressionSupported, removeTrackElements, stopSoundPoc, stopWindowShare, syncMembers, syncScreenShares]);
 
   const startSoundPoc = useCallback(async (handle: number) => {
     const room = roomRef.current;
@@ -397,14 +575,15 @@ export function useVoiceRoom() {
     let timer: number | undefined;
     try {
       source = createSharedBufferTrack();
-      await startWindowVideo(hwnd);
+      source.track.contentHint = screenContentHint;
+      await startWindowVideo(hwnd, fullHdCapture);
       session.signal.throwIfAborted();
       await source.ready;
       session.signal.throwIfAborted();
-      await room.localParticipant.publishTrack(source.track, {
+      const publication = await room.localParticipant.publishTrack(source.track, {
         source: Track.Source.ScreenShare, simulcast: true,
-        screenShareEncoding: ScreenSharePresets.h720fps30.encoding,
-        screenShareSimulcastLayers: [ScreenSharePresets.h360fps15],
+        screenShareEncoding: (fullHdCapture ? ScreenSharePresets.h1080fps30 : ScreenSharePresets.h720fps30).encoding,
+        screenShareSimulcastLayers: fullHdCapture ? [screenPreview, ScreenSharePresets.h720fps30] : [screenPreview],
       });
       published = true;
       session.signal.throwIfAborted();
@@ -413,10 +592,36 @@ export function useVoiceRoom() {
       if (withSound) void startSoundPoc(hwnd);
       await new Promise<void>(resolve => {
         session.signal.addEventListener('abort', () => resolve(), { once: true });
+        let previous: { time: number; native: number; bridge: number; encoded: Map<string, number> } | undefined;
         const check = async () => {
           if (session.signal.aborted) return;
-          if (!await windowVideoActive().catch(() => false)) session.abort();
-          else if (!session.signal.aborted) timer = window.setTimeout(() => void check(), 500);
+          const native = await readWindowVideoStats().catch(() => null);
+          if (session.signal.aborted) return;
+          if (!native?.active) { session.abort(); return; }
+          const bridge = source!.stats();
+          const rtc = await publication.track?.getRTCStatsReport().catch(() => undefined);
+          if (session.signal.aborted) return;
+          const time = performance.now();
+          const encoded = new Map<string, number>();
+          const layers: string[] = [];
+          const rate = (count: number, before: number) => Math.round((count - before) * 1000 / (time - previous!.time));
+          rtc?.forEach(report => {
+            if (report.type !== 'outbound-rtp' || typeof report.framesEncoded !== 'number') return;
+            const key = String(report.id);
+            encoded.set(key, report.framesEncoded);
+            const before = previous?.encoded.get(key);
+            if (before !== undefined && report.frameHeight && report.framesEncoded > before) {
+              const limit = report.qualityLimitationReason;
+              layers.push(`${report.frameHeight}p ${rate(report.framesEncoded, before)} FPS${limit && limit !== 'none' ? ` (${limit})` : ''}`);
+            }
+          });
+          if (previous) {
+            setSharePerformance(`Capture ${rate(native.frames, previous.native)} FPS · Bridge ${rate(bridge.accepted, previous.bridge)} FPS`
+              + ` · Resize ${native.resizeWallMsPerFrame.toFixed(1)} ms · Bridge drops ${bridge.backpressureDrops + bridge.overwritten}`
+              + (layers.length ? ` · Encoded ${layers.join(' / ')}` : ''));
+          }
+          previous = { time, native: native.frames, bridge: bridge.accepted, encoded };
+          timer = window.setTimeout(() => void check(), 1000);
         };
         void check();
       });
@@ -424,6 +629,7 @@ export function useVoiceRoom() {
       if (!session.signal.aborted) setError(`Could not share that window. ${String(cause)}`);
     } finally {
       window.clearTimeout(timer);
+      setSharePerformance('');
       stopSoundPoc();
       await stopWindowVideo().catch(() => {});
       if (published && source) await room.localParticipant.unpublishTrack(source.track, true).catch(() => {});
@@ -432,7 +638,7 @@ export function useVoiceRoom() {
       setWindowShareStarting(false);
       if (roomRef.current === room) syncScreenShares(room);
     }
-  }, [startSoundPoc, stopSoundPoc, syncScreenShares]);
+  }, [startSoundPoc, stopSoundPoc, syncScreenShares, fullHdCapture, screenContentHint]);
 
   const toggleScreenShare = useCallback(async (useSystemPicker = false) => {
     const room = roomRef.current;
@@ -450,16 +656,16 @@ export function useVoiceRoom() {
         await room.localParticipant.setScreenShareEnabled(true, {
           audio: false,
           video: { displaySurface: 'monitor' },
-          resolution: ScreenSharePresets.h720fps30.resolution,
+          resolution: (fullHdCapture ? ScreenSharePresets.h1080fps30 : ScreenSharePresets.h720fps30).resolution,
           systemAudio: 'exclude',
           selfBrowserSurface: 'exclude',
-          contentHint: 'detail',
+          contentHint: screenContentHint,
           ...(controller ? { controller } : {}),
         }, {
           source: Track.Source.ScreenShare,
           simulcast: true,
-          screenShareEncoding: ScreenSharePresets.h720fps30.encoding,
-          screenShareSimulcastLayers: [ScreenSharePresets.h360fps15],
+          screenShareEncoding: (fullHdCapture ? ScreenSharePresets.h1080fps30 : ScreenSharePresets.h720fps30).encoding,
+          screenShareSimulcastLayers: fullHdCapture ? [screenPreview, ScreenSharePresets.h720fps30] : [screenPreview],
         });
         // Some WebView2 versions do not honor CaptureController focus behavior.
         // Restore the app after the picker resolves so the selected source stays behind it.
@@ -471,7 +677,7 @@ export function useVoiceRoom() {
       if (errorName === 'AbortError' || errorName === 'NotAllowedError') return;
       setError(messageFor(cause));
     }
-  }, [stopWindowShare, syncScreenShares]);
+  }, [stopWindowShare, syncScreenShares, fullHdCapture, screenContentHint]);
 
   const focusScreenShare = useCallback((id: string | null) => {
     setFocusedShareId(id);
@@ -482,6 +688,101 @@ export function useVoiceRoom() {
     }
   }, [screenShares]);
 
+  const setCallMicrophoneEnabled = useCallback(async (room: Room, enabled: boolean) => {
+    const requestedInput = readAudioPreferences().input;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(enabled, microphoneOptions());
+    } catch (cause) {
+      if (!enabled || !requestedInput || !deviceMissing(cause)) throw cause;
+      await changeAudioDevice('input', '', requestedInput);
+      if (roomRef.current === room && canTransmit()) {
+        await room.localParticipant.setMicrophoneEnabled(true, microphoneOptions());
+      }
+    }
+  }, [canTransmit, changeAudioDevice]);
+
+  const syncCallMicrophone = useCallback((room: Room) => {
+    const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+    if (mic && !canTransmit()) mic.mediaStreamTrack.enabled = false;
+    const work = micQueue.current.then(async () => {
+      if (roomRef.current !== room || room.state !== 'connected' || joiningRef.current) return;
+      let track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+      if (!track && canTransmit() && talkSettingsRef.current.mode === 'push-to-talk') {
+        track = await createLocalAudioTrack(microphoneOptions());
+        try {
+          await track.mute();
+          if (roomRef.current !== room || room.state !== 'connected') { track.stop(); return; }
+          await room.localParticipant.publishTrack(track);
+        } catch (cause) {
+          track.stop();
+          throw cause;
+        }
+      }
+      await setCallMicrophoneEnabled(room, canTransmit());
+      const active = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+      if (active && roomRef.current === room && room.state === 'connected') {
+        const transmit = canTransmit();
+        active.mediaStreamTrack.enabled = transmit && !active.isMuted;
+        if (!transmit && !active.isMuted) await active.mute();
+      }
+      if (roomRef.current === room) syncMembers(room);
+    });
+    micQueue.current = work.catch(() => {});
+    return work;
+  }, [canTransmit, setCallMicrophoneEnabled, syncMembers]);
+
+  const changeTalkSettings = useCallback((settings: TalkSettings) => {
+    talkSettingsRef.current = settings;
+    closeTalkGate();
+    saveTalkSettings(settings);
+    setTalkSettings(settings);
+    const room = roomRef.current;
+    if (room) void syncCallMicrophone(room).catch(cause => setError(messageFor(cause)));
+  }, [closeTalkGate, syncCallMicrophone]);
+
+  const setTalkSetup = useCallback((open: boolean) => {
+    talkSetupRef.current = open;
+    if (open) closeTalkGate();
+    setTalkSetupOpen(open);
+    const room = roomRef.current;
+    if (room) void syncCallMicrophone(room).catch(cause => setError(messageFor(cause)));
+  }, [closeTalkGate, syncCallMicrophone]);
+
+  useEffect(() => {
+    if (!supportsPushToTalk || talkSetupOpen || status !== 'connected' || talkSettings.mode !== 'push-to-talk' || !talkSettings.shortcut) return;
+    const id = ++nextTalkWatch;
+    let cancelled = false;
+    let detach: (() => void) | undefined;
+    void listen<{ id: number; down: boolean }>('push-to-talk-state', ({ payload }) => {
+      const room = roomRef.current;
+      if (cancelled || talkSetupRef.current || payload.id !== id || !room || room.state !== 'connected' ||
+        talkSettingsRef.current !== talkSettings) return;
+      heldRef.current = payload.down;
+      setTalkHeld(payload.down);
+      void syncCallMicrophone(room).catch(cause => setError(messageFor(cause)));
+    }).then(async unlisten => {
+      if (cancelled) { unlisten(); return; }
+      detach = unlisten;
+      await invoke('watch_push_to_talk', { id, shortcut: talkSettings.shortcut });
+      if (cancelled) await invoke('stop_push_to_talk', { id });
+      else setError(current => current?.startsWith('Could not start push-to-talk.') ? null : current);
+    }).catch(cause => {
+      if (!cancelled) {
+        closeTalkGate();
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        setError(/command.*not found|not found.*command/i.test(detail)
+          ? 'Could not start push-to-talk. Restart using the latest NEEL desktop build.'
+          : `Could not start push-to-talk. ${detail}`);
+      }
+    });
+    return () => {
+      cancelled = true;
+      closeTalkGate();
+      detach?.();
+      void invoke('stop_push_to_talk', { id }).catch(() => {});
+    };
+  }, [closeTalkGate, status, syncCallMicrophone, talkSettings, talkSetupOpen]);
+
   const toggleMute = useCallback(async () => {
     const next = !mutedRef.current;
     mutedRef.current = next;
@@ -489,28 +790,51 @@ export function useVoiceRoom() {
     const room = roomRef.current;
     if (room?.state === 'connected') {
       try {
-        await room.localParticipant.setMicrophoneEnabled(effectiveMicEnabled(next, deafenedRef.current), microphoneOptions());
-        syncMembers(room);
+        await syncCallMicrophone(room);
       } catch (cause) {
         if (!next) { mutedRef.current = true; setMuted(true); }
         setError(messageFor(cause));
       }
     }
-  }, [syncMembers]);
+  }, [syncCallMicrophone]);
 
   const toggleDeafen = useCallback(() => {
     const next = nextDeafenState(deafenedRef.current);
     deafenedRef.current = next;
     setDeafened(next);
-    for (const elements of attachedRef.current.values()) for (const element of elements) element.muted = next;
+    for (const elements of attachedRef.current.values()) for (const element of elements) applyListenerAudio(element);
     const room = roomRef.current;
     if (room?.state === 'connected') {
-      void room.localParticipant.setMicrophoneEnabled(effectiveMicEnabled(mutedRef.current, next), microphoneOptions())
-        .then(() => syncMembers(room)).catch(cause => setError(messageFor(cause)));
+      void syncCallMicrophone(room).catch(cause => setError(messageFor(cause)));
     }
-  }, [syncMembers]);
+  }, [applyListenerAudio, syncCallMicrophone]);
 
   const leave = useCallback(() => cleanup(), [cleanup]);
+
+  useEffect(() => {
+    if (!onlineVoice || (status !== 'connected' && status !== 'reconnecting')) return;
+    let active = true;
+    let pending = false;
+    const check = async () => {
+      if (pending || !onlineRoomRef.current) return;
+      const id = onlineRoomRef.current;
+      pending = true;
+      try {
+        const result = await requestOnlineVoice<{ rooms: Array<{ id: string }> }>();
+        if (active && onlineRoomRef.current === id && !result.rooms.some(room => room.id === id)) {
+          await cleanup();
+          setError('Your access to this voice room was removed.');
+        }
+      } catch (error) {
+        if (active && onlineRoomRef.current === id && /session expired|sign in/i.test(String(error))) {
+          await cleanup();
+          setError('Your session expired. Sign in again.');
+        }
+      } finally { pending = false; }
+    };
+    const timer = window.setInterval(() => void check(), 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [status, cleanup]);
 
   const enableAudioPlayback = useCallback(async () => {
     const room = roomRef.current;
@@ -530,5 +854,5 @@ export function useVoiceRoom() {
     return () => { window.removeEventListener('pagehide', onPageHide); void cleanup(); };
   }, [cleanup]);
 
-  return { status, members, muted, deafened, error, playbackBlocked, screenShares, focusedShareId, join, leave, toggleMute, toggleDeafen, toggleScreenShare, focusScreenShare, enableAudioPlayback, soundStatus, windowShareStarting, windowPickerOpen, setWindowPickerOpen, shareWindow, noiseSuppression, setNoiseSuppression, noiseSuppressionSupported, noiseSuppressionPending, noiseSuppressionError, getActiveMicrophone };
+  return { status, members, muted, deafened, error, playbackBlocked, screenShares, sharePerformance, focusedShareId, join, leave, toggleMute, toggleDeafen, toggleScreenShare, focusScreenShare, enableAudioPlayback, soundStatus, windowShareStarting, windowPickerOpen, setWindowPickerOpen, shareWindow, noiseSuppression, setNoiseSuppression, noiseSuppressionSupported, noiseSuppressionPending, noiseSuppressionError, getActiveMicrophone, audioDevices, audioDeviceNotice, changeAudioDevice, reconcileAudioDevices, outputSelectionSupported, talkSettings, changeTalkSettings, talkHeld, setTalkSetup, listenerAudio, changeListenerAudio, fullHdCapture, setFullHdCapture, screenContentHint, setScreenContentHint };
 }

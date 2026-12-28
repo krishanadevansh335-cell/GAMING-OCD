@@ -1,5 +1,9 @@
 pub mod audio;
 #[cfg(windows)]
+pub fn key_is_down(key: i32) -> bool {
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(key) < 0 }
+}
+#[cfg(windows)]
 pub mod screen_capture;
 // The COM implementation macro resolves these bindings from the crate root.
 #[cfg(windows)]

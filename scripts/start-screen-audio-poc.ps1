@@ -1,5 +1,7 @@
 param(
-    [string]$LiveKitServer
+    [string]$LiveKitServer,
+    [ValidateRange(2, 3)]
+    [int]$Instances = 2
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,7 +67,9 @@ try {
     Write-Host 'Verified NEEL local token service at 127.0.0.1:8797 and its LiveKit room API connection.'
 
     $profileRoot = Join-Path $repo ("target/webview2-audio-poc/" + [Guid]::NewGuid())
-    $apps = foreach ($role in 'sender', 'viewer') {
+    $roles = @('sender', 'viewer')
+    if ($Instances -eq 3) { $roles += 'second-viewer' }
+    $apps = foreach ($role in $roles) {
         $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $profileRoot $role
         Start-Process -FilePath $desktopExe -WorkingDirectory $repo -PassThru
     }

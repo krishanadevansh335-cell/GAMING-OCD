@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "start:online": "node src/online.js",
     "test": "node --test"
   },
   "dependencies": {

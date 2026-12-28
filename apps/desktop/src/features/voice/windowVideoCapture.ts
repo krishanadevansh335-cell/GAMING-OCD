@@ -5,16 +5,18 @@ export interface ShareWindow { hwnd: number; title: string; minimized: boolean }
 export const nativeWindowSharing = isTauri() && /Windows/i.test(navigator.userAgent)
   && 'MediaStreamTrackGenerator' in window && 'VideoFrame' in window;
 export const listShareWindows = () => invoke<ShareWindow[]>('list_native_poc_windows');
-export const startWindowVideo = (hwnd: number) => invoke('start_native_poc_capture', { hwnd });
+export const startWindowVideo = (hwnd: number, fullHd = false) => invoke('start_native_poc_capture', { hwnd, fullHd });
 export const stopWindowVideo = () => invoke('stop_native_poc_capture');
-export const windowVideoActive = () => invoke<{ active: boolean }>('native_poc_capture_stats').then(result => result.active);
+export const readWindowVideoStats = () => invoke<{
+  active: boolean; frames: number; resizeWallMsPerFrame: number;
+}>('native_poc_capture_stats');
 interface VideoFrameLike { close: () => void }
 interface VideoFrameConstructorLike {
   new(source: BufferSource, init: { format: 'RGBA'; codedWidth: number; codedHeight: number; timestamp: number }): VideoFrameLike;
 }
 const POC_HEADER_BYTES = 32;
 
-export function createSharedBufferTrack(): { track: MediaStreamTrack; ready: Promise<void>; stop: () => Promise<void> } {
+export function createSharedBufferTrack() {
   const scope = window as Window & {
     MediaStreamTrackGenerator?: new (options: { kind: 'video' }) => GeneratedVideoTrack;
     VideoFrame?: VideoFrameConstructorLike;
@@ -31,9 +33,13 @@ export function createSharedBufferTrack(): { track: MediaStreamTrack; ready: Pro
 
   const generated = new Generator({ kind: 'video' });
   const track = generated.track ?? (generated as unknown as MediaStreamTrack);
+  track.contentHint = 'motion';
   const writer = generated.writable.getWriter();
   let sequence = 0;
   let writing = false;
+  let accepted = 0;
+  let backpressureDrops = 0;
+  let overwritten = 0;
   let stopped = false;
   let resolveReady: (() => void) | undefined;
   let rejectReady: ((reason: Error) => void) | undefined;
@@ -49,6 +55,7 @@ export function createSharedBufferTrack(): { track: MediaStreamTrack; ready: Pro
       return;
     }
     if (stopped || writing || writer.desiredSize === null || writer.desiredSize <= 0) {
+      if (!stopped) backpressureDrops++;
       bridge.releaseBuffer?.(frameBuffer);
       return;
     }
@@ -65,6 +72,7 @@ export function createSharedBufferTrack(): { track: MediaStreamTrack; ready: Pro
     const frameData = new Uint8Array(frameBuffer, POC_HEADER_BYTES, byteLength).slice();
     const after = view.getUint32(0, true);
     if (before !== after) {
+      overwritten++;
       bridge.releaseBuffer?.(frameBuffer);
       return;
     }
@@ -83,7 +91,8 @@ export function createSharedBufferTrack(): { track: MediaStreamTrack; ready: Pro
     }
     bridge.releaseBuffer?.(frameBuffer);
     writing = true;
-    void writer.write(frame).then(() => { resolveReady?.(); }).catch((cause: unknown) => {
+    void writer.write(frame).then(() => { accepted++; resolveReady?.(); }).catch((cause: unknown) => {
+      frame.close();
       rejectReady?.(cause instanceof Error ? cause : new Error(String(cause)));
     }).finally(() => { writing = false; });
   };
@@ -92,6 +101,7 @@ export function createSharedBufferTrack(): { track: MediaStreamTrack; ready: Pro
   return {
     track,
     ready,
+    stats: () => ({ accepted, backpressureDrops, overwritten }),
     stop: async () => {
       stopped = true;
       window.clearTimeout(timeout);

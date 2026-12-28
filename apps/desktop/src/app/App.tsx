@@ -18,6 +18,7 @@ import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { UpdatePrompt } from '../components/common/UpdatePrompt';
 import { useUpdaterStore } from '../store/useUpdaterStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
+import { onlineVoice } from '../services/onlineVoice';
 
 export const App: React.FC = () => {
   const [accountGateOpen, setAccountGateOpen] = useState(false);
@@ -29,6 +30,10 @@ export const App: React.FC = () => {
   const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
   const autoCheckUpdates = usePreferencesStore(s => s.autoCheckUpdates);
   const checkForUpdate = useUpdaterStore(s => s.checkForUpdate);
+
+  useEffect(() => {
+    if (onlineVoice && !account && voice.status !== 'disconnected') void voice.leave();
+  }, [account, voice.status, voice.leave]);
 
   useEffect(() => {
     loadGames();

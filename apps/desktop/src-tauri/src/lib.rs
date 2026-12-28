@@ -43,6 +43,8 @@ pub fn run() {
             commands::audio::get_mumble_status,
             commands::audio::launch_mumble,
             commands::audio::list_audio_devices,
+            commands::push_to_talk::watch_push_to_talk,
+            commands::push_to_talk::stop_push_to_talk,
             #[cfg(windows)]
             commands::screen_capture::list_native_poc_windows,
             #[cfg(windows)]
@@ -61,6 +63,8 @@ pub fn run() {
             commands::communication::communication_storage_warning,
             commands::communication::communication_update_profile,
             commands::communication::communication_connection_status,
+            commands::communication::online_voice_request,
+            commands::communication::online_squad_action,
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
         ])

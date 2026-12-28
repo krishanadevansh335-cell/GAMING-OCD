@@ -54,7 +54,7 @@ pub fn list_native_poc_windows() -> Result<Vec<platform_windows::screen_capture:
 }
 
 #[tauri::command]
-pub async fn start_native_poc_capture(app: AppHandle, hwnd: u64) -> Result<(), String> {
+pub async fn start_native_poc_capture(app: AppHandle, hwnd: u64, full_hd: Option<bool>) -> Result<(), String> {
 
     let webview = app.get_webview_window("main").ok_or_else(|| "Main WebView was not found".to_string())?;
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -78,7 +78,7 @@ pub async fn start_native_poc_capture(app: AppHandle, hwnd: u64) -> Result<(), S
         });
         if posted.is_err() { pending.store(false, Ordering::Release); }
     });
-    platform_windows::screen_capture::start_capture(hwnd, buffer_address, post_frame)
+    platform_windows::screen_capture::start_capture(hwnd, full_hd.unwrap_or(false), buffer_address, post_frame)
 }
 
 #[tauri::command]

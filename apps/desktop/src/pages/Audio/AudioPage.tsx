@@ -1,32 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, RefreshCw, Volume2 } from 'lucide-react';
 import { LiveKitRoomPanel, type LiveKitRoomPanelProps } from './LiveKitRoomPanel';
-import { readAudioPreferences, saveAudioPreferences } from '../../services/audioPreferences';
+import { PushToTalkSettings } from '../../features/voice/PushToTalkSettings';
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 
 export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
   const { voice } = roomProps;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [input, setInput] = useState(() => readAudioPreferences().input);
-  const [output, setOutput] = useState(() => readAudioPreferences().output);
+  const { input, output } = voice.audioDevices;
+  const { reconcileAudioDevices } = voice;
   const [level, setLevel] = useState(0);
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState('');
   const cleanup = useRef<() => void>(() => {});
 
-  async function refresh() {
+  const refresh = React.useCallback(async () => {
     if (!navigator.mediaDevices) { setMessage('Audio device access is unavailable in this environment.'); return; }
-    try { setDevices(await navigator.mediaDevices.enumerateDevices()); }
+    try {
+      const available = await navigator.mediaDevices.enumerateDevices();
+      setDevices(available);
+      void reconcileAudioDevices(available);
+    }
     catch (error) { setMessage(String(error)); }
-  }
+  }, [reconcileAudioDevices]);
 
   useEffect(() => {
     void refresh();
     const media = navigator.mediaDevices;
     media?.addEventListener('devicechange', refresh);
     return () => { media?.removeEventListener('devicechange', refresh); cleanup.current(); };
-  }, []);
+  }, [refresh]);
 
   async function enableDevices() {
     setMessage('');
@@ -43,7 +47,9 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
     let stream: MediaStream | undefined;
     let context: AudioContext | undefined;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: input ? { deviceId: { exact: input } } : true });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { noiseSuppression: voice.noiseSuppression, ...(input ? { deviceId: { exact: input } } : {}) },
+      });
       context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
@@ -119,7 +125,7 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
     }
   }
 
-  const deviceOptions = (kind: MediaDeviceKind) => devices.filter(device => device.kind === kind && device.deviceId !== 'default');
+  const deviceOptions = (kind: MediaDeviceKind) => devices.filter(device => device.kind === kind && device.deviceId && device.deviceId !== 'default');
   return (
     <div className="gcc-content-page gcc-audio-page">
       <header className="gcc-page-header">
@@ -127,6 +133,7 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
         <p className="mt-1 text-sm text-neutral-400">Check microphone levels and test your audio output.</p>
       </header>
       {message && <p role="status" className="rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">{message}</p>}
+      {voice.audioDeviceNotice && <p role="status" className="rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">{voice.audioDeviceNotice}</p>}
       <div className="flex flex-wrap gap-2">
         <button onClick={() => void enableDevices()} className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-neutral-950">Enable device names</button>
         <button onClick={() => void refresh()} className="flex items-center gap-2 rounded-lg border border-neutral-700 px-4 py-2 text-sm"><RefreshCw className="h-4 w-4" /> Refresh</button>
@@ -134,11 +141,11 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
           <h3 className="flex items-center gap-2 font-bold text-white"><Mic className="h-5 w-5 text-cyan-400" /> Microphone</h3>
-          <select aria-label="Voice microphone" value={input} disabled={testing} onChange={event => {
-            setInput(event.target.value); saveAudioPreferences({ input: event.target.value });
-          }}
+          <select aria-label="Voice microphone" value={input} disabled={testing}
+            onChange={event => void voice.changeAudioDevice('input', event.target.value)}
             className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
             <option value="">System default</option>
+            {input && !deviceOptions('audioinput').some(device => device.deviceId === input) && <option value={input}>Saved microphone</option>}
             {deviceOptions('audioinput').map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${i + 1}`}</option>)}
           </select>
           <label className="flex items-center gap-2 text-sm text-white">
@@ -150,6 +157,7 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
           </label>
           {!voice.noiseSuppressionSupported && <p className="text-sm text-neutral-400">Microphone noise suppression is unavailable in this environment.</p>}
           {voice.noiseSuppressionError && <p role="status" className="text-sm text-amber-300">{voice.noiseSuppressionError}</p>}
+          <PushToTalkSettings settings={voice.talkSettings} changeSettings={voice.changeTalkSettings} setSetupOpen={voice.setTalkSetup} />
           <div className="h-3 overflow-hidden rounded-full bg-neutral-800" role="meter" aria-label="Microphone level" aria-valuenow={Math.round(level)} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full rounded-full bg-emerald-400" style={{ width: `${level}%` }} />
           </div>
@@ -159,15 +167,15 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
         </section>
         <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
           <h3 className="flex items-center gap-2 font-bold text-white"><Volume2 className="h-5 w-5 text-cyan-400" /> Speakers</h3>
-          <select aria-label="Voice output" value={output} onChange={event => {
-            setOutput(event.target.value); saveAudioPreferences({ output: event.target.value });
-          }}
+          <select aria-label="Voice output" value={output} disabled={!voice.outputSelectionSupported}
+            onChange={event => void voice.changeAudioDevice('output', event.target.value)}
             className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-sm">
             <option value="">System default</option>
+            {output && !deviceOptions('audiooutput').some(device => device.deviceId === output) && <option value={output}>Saved speaker</option>}
             {deviceOptions('audiooutput').map((device, i) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Speaker ${i + 1}`}</option>)}
           </select>
           <button onClick={() => void testSpeaker()} className="rounded-lg border border-cyan-700 px-4 py-2 text-sm text-cyan-300">Play test tone</button>
-          <p className="text-xs text-neutral-400">Selections apply to tests and new voice rooms. Output selection depends on desktop browser support.</p>
+          {!voice.outputSelectionSupported && <p className="text-xs text-neutral-400">This browser uses the system default speakers.</p>}
         </section>
       </div>
       <LiveKitRoomPanel {...roomProps} />

@@ -4,8 +4,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use image::imageops::FilterType;
-use image::RgbaImage;
 use serde::Serialize;
 use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
 use windows_capture::frame::Frame;
@@ -16,8 +14,8 @@ use windows_capture::settings::{
 };
 use windows_capture::window::Window;
 
-const MAX_WIDTH: u32 = 1280;
-const MAX_HEIGHT: u32 = 720;
+const MAX_WIDTH: u32 = 1920;
+const MAX_HEIGHT: u32 = 1080;
 pub const SHARED_BUFFER_HEADER_BYTES: usize = 32;
 pub const SHARED_BUFFER_BYTES: usize = SHARED_BUFFER_HEADER_BYTES
     + (MAX_WIDTH as usize * MAX_HEIGHT as usize * 4);
@@ -62,15 +60,89 @@ struct Metrics {
 }
 
 struct HandlerFlags {
+    full_hd: bool,
     buffer_ptr: usize,
     metrics: Arc<Metrics>,
     post_frame: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct NativeCapture {
+    full_hd: bool,
     buffer_ptr: usize,
     metrics: Arc<Metrics>,
     post_frame: Arc<dyn Fn() + Send + Sync>,
+    unpadded: Vec<u8>,
+    resize: ResizeBuffer,
+}
+
+#[derive(Default)]
+struct ResizeBuffer {
+    dimensions: (u32, u32, u32, u32),
+    columns: Vec<(usize, usize, u32)>,
+    rows: Vec<(usize, usize, u32)>,
+    pixels: Vec<u8>,
+}
+
+fn resize_axis(input: u32, output: u32, stride: usize) -> Vec<(usize, usize, u32)> {
+    (0..output).map(|index| {
+        let position = (((index as f64 + 0.5) * input as f64 / output as f64) - 0.5)
+            .clamp(0.0, (input - 1) as f64);
+        let first = position as u32;
+        let second = (first + 1).min(input - 1);
+        (first as usize * stride, second as usize * stride, ((position - first as f64) * 256.0) as u32)
+    }).collect()
+}
+
+#[inline]
+fn blend_rgba(a: u32, b: u32, weight: u32) -> u32 {
+    // Two independent 8-bit channels per multiply, separated by 16 bits.
+    const MASK: u32 = 0x00ff00ff;
+    let inverse = 256 - weight;
+    let even = ((a & MASK) * inverse + (b & MASK) * weight) >> 8;
+    let odd = (((a >> 8) & MASK) * inverse + ((b >> 8) & MASK) * weight) >> 8;
+    (even & MASK) | ((odd & MASK) << 8)
+}
+
+impl ResizeBuffer {
+    fn scale(&mut self, source: &[u8], dimensions: (u32, u32, u32, u32)) -> Result<&[u8], String> {
+        let (width, height, out_width, out_height) = dimensions;
+        let stride = width as usize * 4;
+        if source.len() < stride * height as usize {
+            return Err("WGC returned an invalid RGBA frame buffer".into());
+        }
+        if self.dimensions != dimensions {
+            self.columns = resize_axis(width, out_width, 4);
+            self.rows = resize_axis(height, out_height, stride);
+            self.pixels.resize(out_width as usize * out_height as usize * 4, 0);
+            self.dimensions = dimensions;
+        }
+        let row_bytes = out_width as usize * 4;
+        let resize_rows = |output: &mut [u8], rows: &[(usize, usize, u32)], columns: &[(usize, usize, u32)]| {
+            let pixel = |offset: usize| {
+                u32::from_le_bytes(source[offset..offset + 4].try_into().expect("validated RGBA bounds"))
+            };
+            for (row, &(above, below, vertical)) in output.chunks_exact_mut(row_bytes).zip(rows) {
+                for (pixel_out, &(left, right, horizontal)) in row.chunks_exact_mut(4).zip(columns) {
+                    let top = blend_rgba(pixel(above + left), pixel(above + right), horizontal);
+                    let bottom = blend_rgba(pixel(below + left), pixel(below + right), horizontal);
+                    pixel_out.copy_from_slice(&blend_rgba(top, bottom, vertical).to_le_bytes());
+                }
+            }
+        };
+        if out_width >= 1600 && out_height >= 800 {
+            let middle = self.rows.len() / 2;
+            let (top, bottom) = self.pixels.split_at_mut(middle * row_bytes);
+            let (top_rows, bottom_rows) = self.rows.split_at(middle);
+            let columns = &self.columns;
+            std::thread::scope(|scope| {
+                scope.spawn(move || resize_rows(top, top_rows, columns));
+                resize_rows(bottom, bottom_rows, columns);
+            });
+        } else {
+            resize_rows(&mut self.pixels, &self.rows, &self.columns);
+        }
+        Ok(&self.pixels)
+    }
 }
 
 impl GraphicsCaptureApiHandler for NativeCapture {
@@ -79,9 +151,12 @@ impl GraphicsCaptureApiHandler for NativeCapture {
 
     fn new(context: Context<Self::Flags>) -> Result<Self, Self::Error> {
         Ok(Self {
+            full_hd: context.flags.full_hd,
             buffer_ptr: context.flags.buffer_ptr,
             metrics: context.flags.metrics,
             post_frame: context.flags.post_frame,
+            unpadded: Vec::new(),
+            resize: ResizeBuffer::default(),
         })
     }
 
@@ -96,30 +171,25 @@ impl GraphicsCaptureApiHandler for NativeCapture {
             return Ok(());
         }
 
-        let pixels = {
-            let source = frame.buffer().map_err(|error| error.to_string())?;
-            let mut unpadded = Vec::new();
-            source.as_nopadding_buffer(&mut unpadded).to_vec()
-        };
-        let image = RgbaImage::from_raw(src_width, src_height, pixels)
-            .ok_or_else(|| "WGC returned an invalid RGBA frame buffer".to_string())?;
+        let source = frame.buffer().map_err(|error| error.to_string())?;
+        let pixels = source.as_nopadding_buffer(&mut self.unpadded);
 
-        let scale = (MAX_WIDTH as f64 / src_width as f64)
-            .min(MAX_HEIGHT as f64 / src_height as f64)
+        let (limit_width, limit_height) = if self.full_hd { (1920, 1080) } else { (1280, 720) };
+        let scale = (limit_width as f64 / src_width as f64)
+            .min(limit_height as f64 / src_height as f64)
             .min(1.0);
         let out_width = even_dimension((src_width as f64 * scale).round() as u32);
         let out_height = even_dimension((src_height as f64 * scale).round() as u32);
         let resize_wall_start = Instant::now();
         let resize_cpu_start = current_thread_cpu_100ns();
-        let output = if out_width == src_width && out_height == src_height {
-            image
+        let output_pixels = if out_width == src_width && out_height == src_height {
+            pixels
         } else {
-            image::imageops::resize(&image, out_width, out_height, FilterType::Triangle)
+            self.resize.scale(pixels, (src_width, src_height, out_width, out_height))?
         };
         let resize_wall_ns = resize_wall_start.elapsed().as_nanos() as u64;
         let resize_cpu_100ns = current_thread_cpu_100ns().saturating_sub(resize_cpu_start);
 
-        let output_pixels = output.as_raw();
         let header = self.buffer_ptr as *mut u8;
         let payload = unsafe { header.add(SHARED_BUFFER_HEADER_BYTES) };
         let current_sequence = self.metrics.frames.load(Ordering::Relaxed) as u32 + 1;
@@ -198,7 +268,7 @@ pub fn list_windows() -> Result<Vec<NativeWindowInfo>, String> {
     Ok(result)
 }
 
-pub fn start_capture(hwnd: u64, shared_buffer: usize, post_frame: Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
+pub fn start_capture(hwnd: u64, full_hd: bool, shared_buffer: usize, post_frame: Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
     stop_capture()?;
 
     let handle = hwnd as usize as *mut c_void;
@@ -223,7 +293,7 @@ pub fn start_capture(hwnd: u64, shared_buffer: usize, post_frame: Arc<dyn Fn() +
         MinimumUpdateIntervalSettings::Custom(Duration::from_millis(30)),
         DirtyRegionSettings::Default,
         ColorFormat::Rgba8,
-        HandlerFlags { buffer_ptr: shared_buffer, metrics: metrics.clone(), post_frame },
+        HandlerFlags { full_hd, buffer_ptr: shared_buffer, metrics: metrics.clone(), post_frame },
     );
     let control = NativeCapture::start_free_threaded(settings).map_err(|error| error.to_string())?;
     let process_cpu = process_cpu_100ns();
