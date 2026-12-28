@@ -86,3 +86,37 @@ test('only issues room-scoped tokens for server-authorized sessions', async () =
     await once(server, 'close');
   }
 });
+
+test('returns 503 instead of forwarding 401 when livekit room presence fails', async () => {
+  const room = '11111111-1111-4111-8111-111111111111';
+  const session = 'b'.repeat(64);
+  const fetchReal = globalThis.fetch;
+  const server = createOnlineVoiceServer({
+    LIVEKIT_URL: 'wss://example.livekit.cloud',
+    LIVEKIT_API_KEY: ' "devkey" ',
+    LIVEKIT_API_SECRET: ' "secret-value-at-least-32-chars-long" ',
+    COMMUNICATION_URL: 'https://comm.example.test',
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    globalThis.fetch = async target => {
+      const targetUrl = typeof target === 'string' ? target : target.url;
+      if (targetUrl.startsWith('https://comm.example.test/v1/voice/rooms')) {
+        return new Response(JSON.stringify({ rooms: [{ id: room, roomName: 'voice-' + room }] }), { status: 200 });
+      }
+      if (targetUrl.startsWith('https://example.livekit.cloud/')) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      return new Response('{}', { status: 404 });
+    };
+    const response = await fetchReal(`http://127.0.0.1:${port}/rooms`, {
+      headers: { authorization: 'Bearer ' + session },
+    });
+    assert.equal(response.status, 503);
+  } finally {
+    globalThis.fetch = fetchReal;
+    server.close();
+    await once(server, 'close');
+  }
+});

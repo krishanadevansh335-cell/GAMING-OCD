@@ -31,13 +31,15 @@ function config(env) {
   const url = new URL(env.LIVEKIT_URL || '');
   if (url.protocol !== 'wss:' || !url.hostname.endsWith('.livekit.cloud') || url.username || url.password)
     throw new Error('LIVEKIT_URL must be a LiveKit Cloud wss URL.');
-  if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) throw new Error('LiveKit credentials are required.');
+  const key = (env.LIVEKIT_API_KEY || '').trim().replace(/^['"]|['"]$/g, '');
+  const secret = (env.LIVEKIT_API_SECRET || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!key || !secret) throw new Error('LiveKit credentials are required.');
   const auth = new URL(env.COMMUNICATION_URL || '');
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(auth.hostname);
   if (auth.protocol !== 'https:' && !(loopback && auth.protocol === 'http:'))
     throw new Error('COMMUNICATION_URL must use HTTPS or loopback HTTP.');
   if (auth.username || auth.password || auth.search || auth.hash) throw new Error('Invalid communication URL.');
-  return { url: url.origin, key: env.LIVEKIT_API_KEY, secret: env.LIVEKIT_API_SECRET,
+  return { url: url.origin, key, secret,
     auth: auth.href.replace(/\/$/, ''), origins: new Set((env.VOICE_ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean) ) };
 }
 
@@ -153,6 +155,9 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
       const upstreamStatus = Number.isInteger(error?.upstreamStatus) ? error.upstreamStatus : undefined;
       if (diagnosticLimit(JSON.stringify([stage, status, code, kind, upstreamStatus])))
         console.error('Voice request failed', { stage, status, upstreamStatus, code, kind });
+      if (stage === 'livekit-room-presence') {
+        return reply(503, { error: 'LiveKit room presence is unavailable.' });
+      }
       return reply([401, 403, 404].includes(error?.status) ? error.status : 503, { error: 'Voice service request failed.' });
     }
   });
