@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { MicOff } from 'lucide-react';
+import { HeadphoneOff, MicOff } from 'lucide-react';
 import type { CameraFeed } from './useRoomCamera';
 import type { VoiceMember } from './useVoiceRoom';
 
@@ -22,7 +22,9 @@ export function CameraTile({ member, feed, audioControls, soundEmoji }: {
       className={member.isLocal ? 'voice-camera-mirrored' : undefined}
       aria-label={member.name + ' camera'} /> :
       <div className="voice-participant-avatar" aria-hidden="true">{member.name.slice(0, 1).toUpperCase()}</div>}
-    <div className="voice-participant-label">{member.muted && <MicOff size={14} aria-label="Microphone muted" />}
+    <div className="voice-participant-label">
+      {member.muted && <MicOff size={14} aria-label="Microphone muted" />}
+      {member.deafened && <HeadphoneOff size={14} aria-label="Deafened" />}
       <span>{member.name}{member.isLocal ? ' (you)' : ''}</span></div>
     {soundEmoji && <span className="voice-tile-sound-emoji" aria-label="Soundboard playing">{soundEmoji}</span>}
     {!member.isLocal && <details className="voice-tile-menu">

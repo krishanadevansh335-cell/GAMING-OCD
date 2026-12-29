@@ -22,6 +22,7 @@ export interface VoiceMember {
   isLocal: boolean;
   speaking: boolean;
   muted: boolean;
+  deafened: boolean;
 }
 
 export interface VoiceScreenShare {
@@ -73,14 +74,17 @@ function messageFor(error: unknown): string {
   return text;
 }
 
-function participantMember(participant: Participant, local: boolean, speakers: Set<string>): VoiceMember {
+function participantMember(participant: Participant, local: boolean, speakers: Set<string>, localDeafened = false, localMuted = false): VoiceMember {
   const displayName = participant.name || participant.identity;
+  const deafened = local ? localDeafened : participant.attributes['gcc.deafened'] === 'true';
+  const explicitMute = participant.attributes['gcc.muted'];
   return {
     identity: participant.identity,
     name: `${displayName} · ${participant.identity.slice(-4)}`,
     isLocal: local,
     speaking: speakers.has(participant.identity),
-    muted: !participant.isMicrophoneEnabled,
+    muted: local ? localMuted : explicitMute !== undefined ? explicitMute === 'true' : !deafened && !participant.isMicrophoneEnabled,
+    deafened,
   };
 }
 
@@ -299,7 +303,7 @@ export function useVoiceRoom() {
 
   const syncMembers = useCallback((room: Room, speakers = new Set(room.activeSpeakers.map(p => p.identity))) => {
     setMembers([
-      participantMember(room.localParticipant, true, speakers),
+      participantMember(room.localParticipant, true, speakers, deafenedRef.current, mutedRef.current),
       ...Array.from(room.remoteParticipants.values(), participant => participantMember(participant, false, speakers)),
     ]);
   }, []);
@@ -447,6 +451,7 @@ export function useVoiceRoom() {
       room.on(RoomEvent.ParticipantConnected, () => { syncMembers(room); syncScreenShares(room); });
       room.on(RoomEvent.ParticipantDisconnected, () => { syncMembers(room); syncScreenShares(room); });
       room.on(RoomEvent.ParticipantNameChanged, () => syncMembers(room));
+      room.on(RoomEvent.ParticipantAttributesChanged, () => syncMembers(room));
       room.on(RoomEvent.TrackMuted, () => syncMembers(room));
       room.on(RoomEvent.TrackUnmuted, () => syncMembers(room));
       room.on(RoomEvent.LocalTrackPublished, publication => {
@@ -807,6 +812,7 @@ export function useVoiceRoom() {
     setMuted(next);
     const room = roomRef.current;
     if (room?.state === 'connected') {
+      syncMembers(room);
       try {
         await syncCallMicrophone(room);
       } catch (cause) {
@@ -814,7 +820,7 @@ export function useVoiceRoom() {
         setError(messageFor(cause));
       }
     }
-  }, [syncCallMicrophone]);
+  }, [syncCallMicrophone, syncMembers]);
 
   const toggleDeafen = useCallback(() => {
     const next = nextDeafenState(deafenedRef.current);
@@ -823,9 +829,17 @@ export function useVoiceRoom() {
     for (const elements of attachedRef.current.values()) for (const element of elements) applyListenerAudio(element);
     const room = roomRef.current;
     if (room?.state === 'connected') {
+      syncMembers(room);
       void syncCallMicrophone(room).catch(cause => setError(messageFor(cause)));
     }
-  }, [applyListenerAudio, syncCallMicrophone]);
+  }, [applyListenerAudio, syncCallMicrophone, syncMembers]);
+
+  useEffect(() => {
+    const room = roomRef.current;
+    if (status !== 'connected' || !room || room.state !== 'connected') return;
+    // LiveKit attributes are scoped to this participant.
+    void room.localParticipant.setAttributes({ 'gcc.deafened': String(deafened), 'gcc.muted': String(muted) }).catch(() => {});
+  }, [status, deafened, muted]);
 
   const leave = useCallback(() => cleanup(), [cleanup]);
 

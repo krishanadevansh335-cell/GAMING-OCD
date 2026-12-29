@@ -68,7 +68,7 @@ const server = createServer(async (req, res) => {
 
   const identity = `${result.participantName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${randomUUID()}`;
   const token = new AccessToken(apiKey, apiSecret, { identity, name: result.participantName, ttl: '10m' });
-  token.addGrant({ roomJoin: true, room: result.roomName, canPublishSources: publishSources, canSubscribe: true, canPublishData: false });
+  token.addGrant({ roomJoin: true, room: result.roomName, canPublishSources: publishSources, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: true });
   return respond(res, 200, { serverUrl: livekitUrl, token: await token.toJwt(), identity,
     ...(publishSources.includes(TrackSource.SCREEN_SHARE_AUDIO) ? { screenShareAudioPoc: 'NEEL' } : {}),
   });

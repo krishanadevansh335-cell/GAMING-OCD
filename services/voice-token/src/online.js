@@ -158,7 +158,7 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
       if (!validRoomId(grant.identity) || grant.roomName !== 'voice-' + input.roomId.toLowerCase() || typeof grant.name !== 'string')
         return reply(503, { error: 'Invalid authorization response.' });
       const token = new AccessToken(c.key, c.secret, { identity: grant.identity, name: grant.name, ttl: '5m' });
-      token.addGrant({ roomJoin: true, room: grant.roomName, canSubscribe: true, canPublish: true, canPublishData: false,
+      token.addGrant({ roomJoin: true, room: grant.roomName, canSubscribe: true, canPublish: true, canPublishData: false, canUpdateOwnMetadata: true,
         canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] });
       return reply(200, { serverUrl: c.url, token: await token.toJwt(), identity: grant.identity });
     } catch (error) {

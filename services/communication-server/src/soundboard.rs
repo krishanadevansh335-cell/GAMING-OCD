@@ -385,14 +385,6 @@ async fn play(
     .fetch_all(&mut *tx)
     .await
     .map_err(db)?;
-    let cooldown = sqlx::query("INSERT INTO soundboard_cooldowns(user_id,played_at) VALUES($1,now()) ON CONFLICT(user_id) DO UPDATE SET played_at=now() WHERE soundboard_cooldowns.played_at <= now()-interval '3 seconds'")
-        .bind(user).execute(&mut *tx).await.map_err(db)?;
-    if cooldown.rows_affected() == 0 {
-        return Err(ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Wait 3 seconds before playing another sound.",
-        ));
-    }
     sqlx::query("INSERT INTO soundboard_preferences(sound_id,user_id,played_at) SELECT $1,unnest($2::uuid[]),now() ON CONFLICT(sound_id,user_id) DO UPDATE SET played_at=EXCLUDED.played_at")
         .bind(sound).bind(&allowed).execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
