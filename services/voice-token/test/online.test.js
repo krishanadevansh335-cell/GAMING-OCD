@@ -77,6 +77,8 @@ test('only issues room-scoped tokens for server-authorized sessions', async () =
     assert.equal(claims.video.room, 'voice-' + room);
     assert.equal(claims.video.roomJoin, true);
     assert.equal(claims.video.canPublishData, false);
+    assert.notEqual(claims.video.roomAdmin, true);
+    assert.deepEqual(claims.video.canPublishSources, ['camera', 'microphone', 'screen_share', 'screen_share_audio']);
     assert.ok(claims.exp - claims.nbf <= 310);
     globalThis.fetch = async () => new Response('{}', { status: 403 });
     assert.equal((await fetchReal(url, request)).status, 403);

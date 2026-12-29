@@ -158,6 +158,37 @@ export const AudioPage: React.FC<LiveKitRoomPanelProps> = (roomProps) => {
           {!voice.noiseSuppressionSupported && <p className="text-sm text-neutral-400">Microphone noise suppression is unavailable in this environment.</p>}
           {voice.noiseSuppressionError && <p role="status" className="text-sm text-amber-300">{voice.noiseSuppressionError}</p>}
           <PushToTalkSettings settings={voice.talkSettings} changeSettings={voice.changeTalkSettings} setSetupOpen={voice.setTalkSetup} />
+          <section className="space-y-2" aria-label="Voice sensitivity">
+            <label className="block text-sm text-white">Voice sensitivity
+              <select className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2"
+                value={voice.sensitivity.mode} disabled={voice.talkSettings.mode === 'push-to-talk'}
+                onChange={e => voice.changeSensitivity(e.target.value as typeof voice.sensitivity.mode, voice.sensitivity.db)}>
+                <option value="continuous">Continuous (default)</option>
+                <option value="automatic">Automatic threshold</option>
+                <option value="manual">Manual threshold</option>
+              </select>
+            </label>
+            <p className="text-sm text-neutral-400">Threshold modes transmit when microphone level exceeds the threshold. Lower dB values activate more easily.</p>
+            {voice.sensitivity.mode === 'manual' && <label className="block text-sm">
+              Threshold {voice.sensitivity.db} dB
+              <input type="range" min="-60" max="-20" step="1" value={voice.sensitivity.db}
+                onChange={e => voice.changeSensitivity('manual', Number(e.target.value))} />
+            </label>}
+            {voice.talkSettings.mode === 'activity' && voice.sensitivity.mode !== 'continuous' &&
+              <p role="status" className="text-sm text-neutral-400">
+                {voice.gateMeter.unavailable ? 'Microphone analysis unavailable.' :
+                  voice.muted || voice.deafened ? 'Muted' : voice.status !== 'connected' ? 'Join a room to measure microphone level.' :
+                  voice.gateMeter.open ? 'Voice detected' : 'Below activation threshold'}
+                {' · '}Level {Math.round(voice.gateMeter.level)} dB / threshold {Math.round(voice.gateMeter.threshold)} dB
+              </p>}
+            {voice.sensitivity.mode !== 'continuous' && voice.status === 'connected' && voice.talkSettings.mode === 'activity' &&
+              <div className="relative h-3 rounded bg-neutral-800" role="meter" aria-label="Voice activation level"
+                aria-valuemin={-90} aria-valuemax={0} aria-valuenow={Math.round(voice.gateMeter.level)}>
+                <div className="h-full rounded bg-emerald-400" style={{ width: ((voice.gateMeter.level + 90) / 90 * 100) + '%' }} />
+                <span className="absolute top-0 h-full w-0.5 bg-white" style={{ left: ((voice.gateMeter.threshold + 90) / 90 * 100) + '%' }} />
+              </div>}
+            <button type="button" onClick={() => voice.changeSensitivity('continuous', -45)}>Reset sensitivity</button>
+          </section>
           <div className="h-3 overflow-hidden rounded-full bg-neutral-800" role="meter" aria-label="Microphone level" aria-valuenow={Math.round(level)} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full rounded-full bg-emerald-400" style={{ width: `${level}%` }} />
           </div>

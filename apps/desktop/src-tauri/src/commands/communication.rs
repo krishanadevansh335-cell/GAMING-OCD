@@ -91,25 +91,31 @@ fn load_token() -> Result<Option<String>, String> {
 #[tauri::command]
 pub async fn online_voice_request(room_id: Option<String>) -> Result<serde_json::Value, String> {
     let session = load_token()?.ok_or_else(|| "Sign in to use online voice.".to_owned())?;
-    let base = option_env!("GCC_VOICE_SERVICE_URL").unwrap_or("");
-    let url = reqwest::Url::parse(base).map_err(|_| "Online voice service is not configured.")?;
+    let voice_base_owned = std::env::var("GCC_VOICE_SERVICE_URL")
+        .unwrap_or_else(|_| option_env!("GCC_VOICE_SERVICE_URL").unwrap_or("").into());
+    let voice_base = voice_base_owned.trim_end_matches('/');
+    let url = reqwest::Url::parse(voice_base).map_err(|_| "Online voice service is not configured.")?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     if !(url.scheme() == "https" || local && url.scheme() == "http")
         || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
         return Err("Invalid online voice service configuration.".into());
     }
-    let endpoint = format!("{}/{}", base.trim_end_matches('/'), if room_id.is_some() { "token" } else { "rooms" });
+    let endpoint = format!("{voice_base}/{}", if room_id.is_some() { "token" } else { "rooms" });
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10)).build().map_err(|_| "Could not initialize voice service.")?;
     let request = if let Some(id) = room_id {
         let id = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid room ID.")?;
         client.post(endpoint).json(&serde_json::json!({"roomId": id.to_string()}))
     } else { client.get(endpoint) };
-    let response = request.bearer_auth(session).send().await.map_err(|_| "Online voice service is unavailable.")?;
+    let response = request.bearer_auth(&session).send().await.map_err(|_| "Voice connection failed.".to_owned())?;
+    let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok())
+        .map(|v| v.min(120)).unwrap_or(0);
     match response.status().as_u16() {
         200 => response.json().await.map_err(|_| "Invalid voice service response.".into()),
         401 => Err("Your session expired. Sign in again.".into()),
         403 | 404 => Err("You do not have access to this voice room.".into()),
+        502 | 503 | 504 => Err(format!("Voice temporarily unavailable; retry-after={retry_after}.")),
         429 => Err("Too many voice requests. Try again shortly.".into()),
         _ => Err("Online voice service is unavailable.".into()),
     }

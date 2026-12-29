@@ -143,7 +143,7 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
         return reply(503, { error: 'Invalid authorization response.' });
       const token = new AccessToken(c.key, c.secret, { identity: grant.identity, name: grant.name, ttl: '5m' });
       token.addGrant({ roomJoin: true, room: grant.roomName, canSubscribe: true, canPublish: true, canPublishData: false,
-        canPublishSources: [TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] });
+        canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] });
       return reply(200, { serverUrl: c.url, token: await token.toJwt(), identity: grant.identity });
     } catch (error) {
       // Log only fixed stage names and bounded status codes. Never log tokens,

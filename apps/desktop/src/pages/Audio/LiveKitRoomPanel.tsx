@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { useVoiceRoom } from '../../features/voice/useVoiceRoom';
 import { VoiceRoomStage } from '../../features/voice/VoiceRoomStage';
 import { onlineVoice, requestOnlineVoice, type OnlineVoiceRoom } from '../../services/onlineVoice';
+import { retryVoicePresence, isTemporaryVoiceError, retryDelay } from '../../services/voicePresenceRetry';
 import { useCommunicationStore } from '../../stores/useCommunicationStore';
 import { OnlineSquadControls } from './OnlineSquadControls';
 
@@ -23,6 +24,10 @@ export const LiveKitRoomPanel: React.FC<LiveKitRoomPanelProps> = ({ voice, roomN
   const [participants, setParticipants] = useState<VoiceParticipantPresence[]>([]);
   const [occupancyLoaded, setOccupancyLoaded] = useState(false);
   const [occupancyUnavailable, setOccupancyUnavailable] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [retry, setRetry] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const inFlight = useRef<Promise<unknown> | null>(null);
   const [onlineRooms, setOnlineRooms] = useState<OnlineVoiceRoom[]>([]);
   const [revision, setRevision] = useState(0);
   const account = useCommunicationStore(state => state.profile);
@@ -32,6 +37,10 @@ export const LiveKitRoomPanel: React.FC<LiveKitRoomPanelProps> = ({ voice, roomN
   useEffect(() => {
     let active = true;
     let pending = false;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let failures = 0;
+    let nextDelay: number | null = 5000;
     const tokenUrl = import.meta.env.VITE_VOICE_TOKEN_URL || 'http://127.0.0.1:8787/token';
     const roomsUrl = `${tokenUrl.replace(/\/token\/?$/, '')}/rooms`;
     const refresh = async () => {
@@ -40,8 +49,28 @@ export const LiveKitRoomPanel: React.FC<LiveKitRoomPanelProps> = ({ voice, roomN
       try {
         if (onlineVoice) {
           if (!account) throw new Error('Sign in to view voice rooms.');
-          const result = await requestOnlineVoice<{ rooms: OnlineVoiceRoom[] }>();
+          const result = await retryVoicePresence(
+            async () => {
+              // Tauri invocations cannot be aborted. Wait for an older invocation
+              // before starting another, and discard its result after cancellation.
+              while (inFlight.current) {
+                try { await inFlight.current; } catch { /* Previous request failed. */ }
+                if (controller.signal.aborted) throw new Error('Cancelled');
+              }
+              if (controller.signal.aborted) throw new Error('Cancelled');
+              const request = requestOnlineVoice<{ rooms: OnlineVoiceRoom[] }>();
+              inFlight.current = request;
+              try { return await request; }
+              finally { if (inFlight.current === request) inFlight.current = null; }
+            },
+            controller.signal,
+            () => { if (active) setNotice('Voice service is temporarily unavailable. Retrying...'); },
+          );
           if (!active) return;
+          failures = 0;
+          nextDelay = 5000;
+          setNotice('');
+          setRetry(false);
           setOnlineRooms(result.rooms);
           setParticipants(result.rooms.find(room => room.id === roomName)?.participants ?? []);
           setOccupancyUnavailable(false);
@@ -55,18 +84,29 @@ export const LiveKitRoomPanel: React.FC<LiveKitRoomPanelProps> = ({ voice, roomN
         setParticipants(result.rooms.find(room => room.roomName === roomName)?.participants ?? []);
         setOccupancyUnavailable(false);
         setOccupancyLoaded(true);
-      } catch {
+      } catch (error) {
         if (!active) return;
-        if (onlineVoice) { setOnlineRooms([]); setParticipants([]); }
+        const temporary = isTemporaryVoiceError(error);
+        failures = temporary ? Math.min(failures + 1, 4) : 0;
+        nextDelay = temporary ? Math.max(Math.min(60000, 5000 * 2 ** failures), retryDelay(0, error, () => 0)) : null;
+        setNotice(temporary ? 'Voice service could not be reached. Try again.' :
+          String(error).includes('Sign in') || String(error).includes('session expired') ? 'Sign in again to view voice rooms.' :
+          String(error).includes('access') ? 'You do not have access to this voice room.' :
+          'Online voice service is unavailable. Check your session and connection.');
+        setRetry(temporary);
+        if (onlineVoice && !temporary) { setOnlineRooms([]); setParticipants([]); }
         setOccupancyUnavailable(true);
         setOccupancyLoaded(true);
-      } finally { pending = false; }
+      } finally {
+        pending = false;
+        if (active && nextDelay !== null) timer = window.setTimeout(() => void refresh(), nextDelay);
+      }
     };
     setOccupancyLoaded(false);
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 5000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [roomName, account, revision]);
+
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
+  }, [roomName, account, revision, attempt]);
 
   useEffect(() => {
     if (!onlineVoice || !onlineRooms.length || onlineRooms.some(room => room.id === roomName)) return;
@@ -97,9 +137,10 @@ export const LiveKitRoomPanel: React.FC<LiveKitRoomPanelProps> = ({ voice, roomN
         </label>
       </header>
       {onlineVoice && <OnlineSquadControls onChanged={() => setRevision(n => n + 1)} />}
+      {onlineVoice && retry && <button className="join-voice-button" type="button" onClick={() => { setRetry(false); setNotice('Connecting to voice service...'); setAttempt(n => n + 1); }}>Retry voice connection</button>}
       <VoiceRoomStage
         canJoin={Boolean(selectedRoom)}
-        notice={onlineVoice && !account ? 'Sign in to join a squad voice room.' : onlineVoice && occupancyUnavailable ? 'Online voice service is unavailable. Check your session and connection.' : undefined}
+        notice={onlineVoice && !account ? 'Sign in to join a squad voice room.' : onlineVoice && occupancyUnavailable ? notice : undefined}
         roomName={selectedRoom?.name ?? 'Voice rooms'}
         participants={participants}
         occupancyUnavailable={occupancyUnavailable}

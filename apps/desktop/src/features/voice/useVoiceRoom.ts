@@ -10,6 +10,8 @@ import { effectiveMicEnabled, nextDeafenState, VoiceConnectionStatus } from './v
 import { readTalkSettings, saveTalkSettings, supportsPushToTalk, type TalkSettings } from './pushToTalk';
 import { applyListenerAudioLevel, defaultListenerAudio, listenerAudioKey, type ListenerAudioLevel } from './listenerAudio';
 import { onlineVoice, requestOnlineVoice } from '../../services/onlineVoice';
+import { VoiceGate, type SensitivityMode } from './voiceSensitivity';
+import { useRoomCamera } from './useRoomCamera';
 
 let nextTalkWatch = 0;
 const screenPreview = new VideoPreset(640, 360, 650_000, 30, 'medium');
@@ -75,7 +77,7 @@ function participantMember(participant: Participant, local: boolean, speakers: S
   const displayName = participant.name || participant.identity;
   return {
     identity: participant.identity,
-    name: `${displayName} · ${participant.identity.slice(-4)}`,
+    name: `${displayName} Ã‚Â· ${participant.identity.slice(-4)}`,
     isLocal: local,
     speaking: speakers.has(participant.identity),
     muted: !participant.isMicrophoneEnabled,
@@ -198,6 +200,19 @@ export function useVoiceRoom() {
     media.addEventListener('devicechange', onDeviceChange);
     return () => { active = false; media.removeEventListener('devicechange', onDeviceChange); };
   }, [reconcileAudioDevices]);
+  const [sensitivity, setSensitivityState] = useState(() => {
+    const prefs = readAudioPreferences();
+    return { mode: prefs.sensitivityMode, db: prefs.sensitivityDb };
+  });
+  const [gateMeter, setGateMeter] = useState({ level: -90, threshold: -45, open: false, unavailable: false });
+  const gateOpenRef = useRef(false);
+  const sensitivityRef = useRef(sensitivity);
+  const changeSensitivity = useCallback((mode: SensitivityMode, db: number) => {
+    const value = { mode, db: Math.max(-60, Math.min(-20, Number.isFinite(db) ? db : -45)) };
+    sensitivityRef.current = value;
+    saveAudioPreferences({ sensitivityMode: mode, sensitivityDb: value.db });
+    setSensitivityState(value);
+  }, []);
   const [noiseSuppression, setNoiseSuppressionPreference] = useState(() => readAudioPreferences().noiseSuppression);
   const [noiseSuppressionPending, setNoiseSuppressionPending] = useState(false);
   const [noiseSuppressionError, setNoiseSuppressionError] = useState('');
@@ -518,8 +533,11 @@ export function useVoiceRoom() {
       if (microphone) {
         try {
           if (!canTransmit()) await microphone.mute();
+          const gated = talkSettingsRef.current.mode === 'activity' && sensitivityRef.current.mode !== 'continuous';
+          if (gated) microphone.mediaStreamTrack.enabled = false;
           await room.localParticipant.publishTrack(microphone);
           if (!canTransmit()) await microphone.mute();
+          else if (gated) microphone.mediaStreamTrack.enabled = false;
         } catch (cause) {
           microphone.stop();
           microphoneRef.current = null;
@@ -616,9 +634,9 @@ export function useVoiceRoom() {
             }
           });
           if (previous) {
-            setSharePerformance(`Capture ${rate(native.frames, previous.native)} FPS · Bridge ${rate(bridge.accepted, previous.bridge)} FPS`
-              + ` · Resize ${native.resizeWallMsPerFrame.toFixed(1)} ms · Bridge drops ${bridge.backpressureDrops + bridge.overwritten}`
-              + (layers.length ? ` · Encoded ${layers.join(' / ')}` : ''));
+            setSharePerformance(`Capture ${rate(native.frames, previous.native)} FPS Ã‚Â· Bridge ${rate(bridge.accepted, previous.bridge)} FPS`
+              + ` Ã‚Â· Resize ${native.resizeWallMsPerFrame.toFixed(1)} ms Ã‚Â· Bridge drops ${bridge.backpressureDrops + bridge.overwritten}`
+              + (layers.length ? ` Ã‚Â· Encoded ${layers.join(' / ')}` : ''));
           }
           previous = { time, native: native.frames, bridge: bridge.accepted, encoded };
           timer = window.setTimeout(() => void check(), 1000);
@@ -722,7 +740,7 @@ export function useVoiceRoom() {
       const active = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
       if (active && roomRef.current === room && room.state === 'connected') {
         const transmit = canTransmit();
-        active.mediaStreamTrack.enabled = transmit && !active.isMuted;
+        active.mediaStreamTrack.enabled = transmit && !active.isMuted && (talkSettingsRef.current.mode !== 'activity' || sensitivityRef.current.mode === 'continuous' || gateOpenRef.current);
         if (!transmit && !active.isMuted) await active.mute();
       }
       if (roomRef.current === room) syncMembers(room);
@@ -854,5 +872,83 @@ export function useVoiceRoom() {
     return () => { window.removeEventListener('pagehide', onPageHide); void cleanup(); };
   }, [cleanup]);
 
-  return { status, members, muted, deafened, error, playbackBlocked, screenShares, sharePerformance, focusedShareId, join, leave, toggleMute, toggleDeafen, toggleScreenShare, focusScreenShare, enableAudioPlayback, soundStatus, windowShareStarting, windowPickerOpen, setWindowPickerOpen, shareWindow, noiseSuppression, setNoiseSuppression, noiseSuppressionSupported, noiseSuppressionPending, noiseSuppressionError, getActiveMicrophone, audioDevices, audioDeviceNotice, changeAudioDevice, reconcileAudioDevices, outputSelectionSupported, talkSettings, changeTalkSettings, talkHeld, setTalkSetup, listenerAudio, changeListenerAudio, fullHdCapture, setFullHdCapture, screenContentHint, setScreenContentHint };
+  useEffect(() => {
+    const mode = sensitivity.mode;
+    if (mode === 'continuous' || talkSettings.mode !== 'activity' || status !== 'connected' || muted || deafened) {
+      gateOpenRef.current = false;
+      setGateMeter({ level: -90, threshold: sensitivity.db, open: false, unavailable: false });
+      return;
+    }
+    let context: AudioContext | undefined;
+    let source: MediaStreamAudioSourceNode | undefined;
+    let analyser: AnalyserNode | undefined;
+    let clone: MediaStreamTrack | undefined;
+    let original: MediaStreamTrack | undefined;
+    const gate = new VoiceGate();
+    const samples = new Float32Array(1024);
+    const release = () => {
+      source?.disconnect();
+      clone?.stop();
+      source = undefined;
+      clone = undefined;
+      original = undefined;
+    };
+    const tick = () => {
+      const room = roomRef.current;
+      const track = room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+      if (!room || room.state !== 'connected' || !track || track.isMuted || !effectiveMicEnabled(mutedRef.current, deafenedRef.current)) {
+        gateOpenRef.current = false;
+        release();
+        return;
+      }
+      const input = track.mediaStreamTrack;
+      if (input.readyState !== 'live') { gateOpenRef.current = false; release(); return; }
+      try {
+        if (original !== input) {
+          release();
+          input.enabled = false;
+          original = input;
+          clone = input.clone();
+          clone.enabled = true;
+          context ??= new AudioContext();
+          analyser ??= context.createAnalyser();
+          analyser.fftSize = samples.length;
+          source = context.createMediaStreamSource(new MediaStream([clone]));
+          source.connect(analyser);
+          if (context.state === 'suspended') void context.resume().catch(() => {});
+        }
+        if (!analyser || context?.state !== 'running') {
+          input.enabled = false;
+          gateOpenRef.current = false;
+          setGateMeter({ level: -90, threshold: sensitivityRef.current.db, open: false, unavailable: true });
+          return;
+        }
+        analyser.getFloatTimeDomainData(samples);
+        const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+        const result = gate.update(20 * Math.log10(Math.max(rms, 0.000032)), performance.now(), mode, sensitivityRef.current.db);
+        gateOpenRef.current = result.open;
+        input.enabled = result.open && effectiveMicEnabled(mutedRef.current, deafenedRef.current) && !track.isMuted;
+        setGateMeter({ ...result, unavailable: false });
+      } catch {
+        input.enabled = false;
+        gateOpenRef.current = false;
+        setGateMeter({ level: -90, threshold: sensitivityRef.current.db, open: false, unavailable: true });
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 30);
+    return () => {
+      window.clearInterval(timer);
+      release();
+      if (context) void context.close().catch(() => {});
+      gateOpenRef.current = false;
+      const track = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+      if (track && !track.isMuted && effectiveMicEnabled(mutedRef.current, deafenedRef.current)) {
+        track.mediaStreamTrack.enabled = sensitivityRef.current.mode === 'continuous' || talkSettingsRef.current.mode === 'push-to-talk';
+      }
+    };
+  }, [sensitivity.mode, sensitivity.db, talkSettings.mode, status, muted, deafened]);
+
+  const camera = useRoomCamera(roomRef, status);
+  return { camera, sensitivity, changeSensitivity, gateMeter, status, members, muted, deafened, error, playbackBlocked, screenShares, sharePerformance, focusedShareId, join, leave, toggleMute, toggleDeafen, toggleScreenShare, focusScreenShare, enableAudioPlayback, soundStatus, windowShareStarting, windowPickerOpen, setWindowPickerOpen, shareWindow, noiseSuppression, setNoiseSuppression, noiseSuppressionSupported, noiseSuppressionPending, noiseSuppressionError, getActiveMicrophone, audioDevices, audioDeviceNotice, changeAudioDevice, reconcileAudioDevices, outputSelectionSupported, talkSettings, changeTalkSettings, talkHeld, setTalkSetup, listenerAudio, changeListenerAudio, fullHdCapture, setFullHdCapture, screenContentHint, setScreenContentHint };
 }

@@ -10,7 +10,15 @@ export interface OnlineVoiceRoom {
 
 export async function requestOnlineVoice<T>(roomId?: string): Promise<T> {
   if (!isTauri()) throw new Error('Online voice requires the desktop app.');
-  return invoke<T>('online_voice_request', { roomId: roomId ?? null });
+  try {
+    return await invoke<T>('online_voice_request', { roomId: roomId ?? null });
+  } catch (error) {
+    if (roomId && typeof error === 'string' &&
+      (error === 'Voice connection failed.' || error.startsWith('Voice temporarily unavailable;'))) {
+      throw new Error('Voice service is temporarily unavailable. Try joining again.');
+    }
+    throw error;
+  }
 }
 
 export interface OnlineSquad { id: string; name: string; ownerId: string }
