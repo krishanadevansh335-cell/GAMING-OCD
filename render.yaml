@@ -18,6 +18,8 @@ services:
           property: connectionString
       - key: RUST_LOG
         value: communication_server=info,tower_http=warn
+      - key: VOICE_SERVICE_URL
+        value: https://gaming-ocd-neel-voice.onrender.com
 
   - type: web
     name: gaming-ocd-neel-voice

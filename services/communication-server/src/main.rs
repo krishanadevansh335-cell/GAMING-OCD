@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 mod voice;
 mod social;
+mod soundboard;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -70,6 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn build_router(state: AppState) -> Router {
     Router::new()
         .merge(voice::router())
+        .merge(soundboard::router())
         .route(
             "/v1/health",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
@@ -437,6 +439,10 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
             event = presence_events.recv() => if let Ok(event) = event {
                 let visible = match &event {
                     ServerEvent::Social { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
+                    ServerEvent::Soundboard { recipients, .. } => {
+                        if authenticated(&s.db, &headers).await.is_err() { break; }
+                        recipients.iter().any(|recipient| recipient == &user_id.to_string())
+                    },
                     _ => true,
                 };
                 if visible { let _ = socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await; }
@@ -1017,7 +1023,7 @@ mod tests {
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 5);
+        assert_eq!(migrations.len(), 6);
         for (index, migration) in migrations.iter().enumerate() {
             assert_eq!(migration.version, index as i64 + 1);
         }

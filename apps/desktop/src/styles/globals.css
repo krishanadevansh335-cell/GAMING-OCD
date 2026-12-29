@@ -529,3 +529,60 @@
     width: 100%;
   }
 }
+
+.gcc-livekit-room .voice-soundboard-anchor { position: relative; }
+.gcc-livekit-room .voice-soundboard-panel {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: min(360px, calc(100vw - 48px));
+  max-height: min(440px, 50vh);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid #34473b;
+  border-radius: 12px;
+  background: #142019;
+  box-shadow: 0 8px 24px #0008;
+  color: #e8eee9;
+  font-size: 12px;
+}
+.gcc-livekit-room .voice-soundboard-panel header,
+.gcc-livekit-room .soundboard-filters,
+.gcc-livekit-room .soundboard-pages,
+.gcc-livekit-room .soundboard-preferences,
+.gcc-livekit-room .soundboard-item-actions { display: flex; align-items: center; gap: 7px; }
+.gcc-livekit-room .voice-soundboard-panel header { justify-content: space-between; font-size: 15px; }
+.gcc-livekit-room .voice-soundboard-panel button,
+.gcc-livekit-room .voice-soundboard-panel input:not([type="checkbox"]):not([type="range"]),
+.gcc-livekit-room .voice-soundboard-panel select {
+  width: auto; height: auto; min-width: 0; padding: 5px 7px;
+  border: 1px solid #34473b; border-radius: 6px; background: #1b2b21; color: #e8eee9;
+}
+.gcc-livekit-room .voice-soundboard-panel input[type="search"] { width: 100% !important; }
+.gcc-livekit-room .voice-soundboard-panel button[aria-pressed="true"] { color: #54efa2; border-color: #308353; }
+.gcc-livekit-room .voice-soundboard-panel button:disabled { opacity: .5; cursor: default; }
+.gcc-livekit-room .soundboard-filters { flex-wrap: wrap; }
+.gcc-livekit-room .soundboard-library {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  max-height: 180px; overflow: auto; flex: 0 0 auto;
+}
+.gcc-livekit-room .soundboard-item { min-width: 0; padding: 4px; border: 1px solid #30443a; border-radius: 8px; }
+.gcc-livekit-room .soundboard-item .soundboard-play {
+  display: flex; flex-direction: column; align-items: center; width: 100%; border: 0; gap: 4px;
+}
+.gcc-livekit-room .soundboard-play span { font-size: 23px; }
+.gcc-livekit-room .soundboard-play b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gcc-livekit-room .soundboard-pages { justify-content: space-between; }
+.gcc-livekit-room .soundboard-preferences { flex-wrap: wrap; }
+.gcc-livekit-room .soundboard-preferences label { display: flex; align-items: center; gap: 5px; }
+.gcc-livekit-room .soundboard-uploads, .gcc-livekit-room .soundboard-edit,
+.gcc-livekit-room .soundboard-uploads > div { display: grid; gap: 5px; }
+.gcc-livekit-room .voice-soundboard-panel [role="alert"] { color: #ffbd75; }
+.gcc-livekit-room .voice-tile-sound-emoji {
+  position: absolute; bottom: 8px; right: 8px; padding: 4px 7px;
+  border-radius: 8px; background: #17100ed9; font-size: 22px;
+}

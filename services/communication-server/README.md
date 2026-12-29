@@ -43,3 +43,28 @@ cargo test -p communication-server two_authenticated_clients_receive_persisted_c
 Both database integration tests migrate the configured test database and create temporary users. Use a disposable database, not a production database. The tests are ignored by the normal test run because they require a database and remove their own test users.
 
 The initial service is for local development. It has no TLS termination, public hosting configuration, email verification, password reset, account deletion, federation, durable event outbox, cross-instance WebSocket fanout, or rate limiting. Moderation is community-scoped; platform-wide moderation and reporting for private direct conversations are not included. Keep it bound to loopback; use a TLS reverse proxy and a deliberate deployment security review before making it reachable outside development. The legacy room relay is independent and experimental.
+
+## Voice soundboard
+
+Migration `0006_soundboard.sql` stores the audio and metadata in PostgreSQL. Each
+squad can store 100 sounds, each up to 500,000 bytes and 10 seconds. The server
+decodes uploads to check format and duration and deduplicates by SHA-256 within
+the squad. MP3, PCM WAV and Ogg Vorbis are supported by the bundled decoder.
+The uploader and squad owner can edit or delete sounds.
+
+Set `VOICE_SERVICE_URL` on the communication server to the HTTPS voice-service
+base URL. Both services must have the same `VOICE_REVOCATION_SECRET` of at least
+32 characters. For local development the voice service may use
+`http://127.0.0.1:8798`. The voice service checks LiveKit's actual participants
+for each soundboard request. If it is unavailable, access fails closed.
+The Render blueprint includes the voice URL and shared secret group. Deploy
+both updated services together after reviewing the configuration. The desktop
+must also be updated. Real-time fanout currently assumes one communication
+server instance.
+
+Back up the whole database with PostgreSQL's `pg_dump -Fc` using a securely
+configured connection, for example `pg_dump -Fc -f soundboard-backup.dump`.
+The dump includes audio bytes, metadata and preferences. Store backups
+encrypted with restricted access. Restore to a separate database with
+`pg_restore -d <database> soundboard-backup.dump` and verify sounds before
+switching services. Monitor database capacity and retain tested backups.

@@ -139,6 +139,7 @@ export const LiveKitRoomPanel: React.FC<LiveKitRoomPanelProps> = ({ voice, roomN
       {onlineVoice && <OnlineSquadControls onChanged={() => setRevision(n => n + 1)} />}
       {onlineVoice && retry && <button className="join-voice-button" type="button" onClick={() => { setRetry(false); setNotice('Connecting to voice service...'); setAttempt(n => n + 1); }}>Retry voice connection</button>}
       <VoiceRoomStage
+        soundboardRoomId={onlineVoice ? roomName : undefined}
         canJoin={Boolean(selectedRoom)}
         notice={onlineVoice && !account ? 'Sign in to join a squad voice room.' : onlineVoice && occupancyUnavailable ? notice : undefined}
         roomName={selectedRoom?.name ?? 'Voice rooms'}

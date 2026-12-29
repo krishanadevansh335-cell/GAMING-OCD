@@ -52,6 +52,16 @@ pub enum ServerEvent {
         online: bool,
     },
     HeartbeatAck,
+    Soundboard {
+        #[serde(skip_serializing, default)]
+        recipients: Vec<String>,
+        room_id: String,
+        sound_id: String,
+        sender_id: String,
+        event_id: String,
+        emoji: String,
+        duration_ms: i32,
+    },
     Social {
         #[serde(skip_serializing, default)]
         recipients: Vec<String>,

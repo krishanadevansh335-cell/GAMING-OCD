@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
@@ -96,6 +96,22 @@ export function createOnlineVoiceServer(env = process.env, workerState = null) {
       if (workerState && (!workerState.lastSuccess || Date.now() - workerState.lastSuccess > 30000))
         return reply(503, { status: 'revocation-worker-unavailable' });
       return reply(200, { status: 'ok' });
+    }
+    const presenceRequest = /^\/internal\/soundboard\/participants\/([0-9a-f-]{36})$/i.exec(req.url || '');
+    if (req.method === 'GET' && presenceRequest && validRoomId(presenceRequest[1])) {
+      const secret = env.VOICE_REVOCATION_SECRET || '';
+      const authorization = req.headers.authorization || '';
+      const supplied = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+      const digest = value => createHash('sha256').update(value).digest();
+      if (secret.length < 32 || !timingSafeEqual(digest(secret), digest(supplied)))
+        return reply(401, { error: 'Authentication required.' });
+      try {
+        const participants = await livekit.listParticipants('voice-' + presenceRequest[1].toLowerCase());
+        return reply(200, { identities: participants.map(p => p.identity).filter(validRoomId) });
+      } catch (error) {
+        if (error?.status === 404 || error?.code === 'not_found') return reply(200, { identities: [] });
+        return reply(503, { error: 'Voice presence unavailable.' });
+      }
     }
     const session = bearerToken(req.headers.authorization);
     if (!session) return reply(401, { error: 'Authentication required.' });

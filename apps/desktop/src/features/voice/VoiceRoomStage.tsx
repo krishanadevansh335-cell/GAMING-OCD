@@ -7,6 +7,8 @@ import { VoiceConnectionStatus } from './voiceState';
 import { WindowSharePicker } from './WindowSharePicker';
 import { VoiceMicControls } from './VoiceMicControls';
 import { CameraTile } from './CameraTile';
+import { SoundboardControls } from './SoundboardControls';
+import { useSoundboardPlayback } from './useSoundboardPlayback';
 import type { useRoomCamera } from './useRoomCamera';
 import { shortcutLabel, type TalkSettings } from './pushToTalk';
 import { ListenerAudioControls } from './ListenerAudioControls';
@@ -50,6 +52,7 @@ interface VoiceController {
 }
 
 interface Props {
+  soundboardRoomId?: string;
   canJoin?: boolean;
   roomName: string;
   participants: Array<{ identity: string; name: string }>;
@@ -61,9 +64,10 @@ interface Props {
   onLeave: () => void;
 }
 
-export const VoiceRoomStage: React.FC<Props> = ({ roomName, participants, occupancyUnavailable, occupancyLoaded, notice, canJoin = true, voice, onJoin, onLeave }) => {
+export const VoiceRoomStage: React.FC<Props> = ({ roomName, soundboardRoomId, participants, occupancyUnavailable, occupancyLoaded, notice, canJoin = true, voice, onJoin, onLeave }) => {
   const [fullscreen, setFullscreen] = useState(false);
   const joined = voice.status === 'connected' || voice.status === 'reconnecting';
+  const soundboard = useSoundboardPlayback(voice.status === 'connected' ? soundboardRoomId : undefined, voice.deafened);
   const focusedShare = voice.screenShares.find(share => share.id === voice.focusedShareId);
   const sharingScreen = voice.screenShares.some(share => share.isLocal);
   const screenShareLabel = sharingScreen ? 'Stop sharing screen' : 'Share screen';
@@ -123,6 +127,7 @@ export const VoiceRoomStage: React.FC<Props> = ({ roomName, participants, occupa
     <div className={`voice-content-grid${focusedShare ? ' voice-focus-grid' : ''}`} data-tile-count={tileCount}>
         {!focusedShare && voice.members.map(member => <CameraTile key={member.identity}
           member={member} feed={voice.camera.cameraFeeds.find(feed => feed.identity === member.identity)}
+          soundEmoji={soundboard.emojis[member.identity]}
           audioControls={!member.isLocal ? audioControls('voice', member.identity, member.name) : undefined} />)}
         {voice.screenShares.map(share => {
           const focused = share.id === focusedShare?.id;
@@ -174,6 +179,7 @@ export const VoiceRoomStage: React.FC<Props> = ({ roomName, participants, occupa
         {voice.camera.cameraOn ? <Video size={18} fill="currentColor"/> : <VideoOff size={18}/>}
       </button>
       <button disabled={voice.windowShareStarting} className={sharingScreen ? 'voice-sharing-active' : ''} title={screenShareLabel} aria-label={screenShareLabel} onClick={() => void voice.toggleScreenShare()}>{sharingScreen ? <MonitorX size={18}/> : <MonitorUp size={18}/>}</button>
+      <SoundboardControls room={voice.status === 'connected' ? soundboardRoomId : undefined} playback={soundboard} />
       <VoiceMicControls voice={voice} speaking={localMember?.speaking ?? false} />
       <button className="leave-call" onClick={onLeave} title="Leave voice"><Phone size={18}/></button>
     </div></div>
