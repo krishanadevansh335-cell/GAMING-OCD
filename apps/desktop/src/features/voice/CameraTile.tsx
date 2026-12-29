@@ -1,22 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { MicOff } from 'lucide-react';
 import type { CameraFeed } from './useRoomCamera';
+import type { VoiceMember } from './useVoiceRoom';
 
-export function CameraTile({ feed }: { feed: CameraFeed }) {
+export function CameraTile({ member, feed, audioControls }: {
+  member: VoiceMember; feed?: CameraFeed; audioControls?: ReactNode;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const [hidden, setHidden] = useState(false);
+  const track = hidden ? undefined : feed?.track;
   useEffect(() => {
     const element = video.current;
-    if (!element || hidden) return;
-    feed.track.attach(element);
+    if (!element || !track) return;
+    track.attach(element);
     element.muted = true;
     void element.play().catch(() => {});
-    return () => { feed.track.detach(element); };
-  }, [feed.track, hidden]);
-  return <article className="voice-camera-tile">
-    {!hidden && <video ref={video} autoPlay playsInline muted aria-label={feed.name + ' camera'} />}
-    <div><b>{feed.name}{feed.local ? ' (you)' : ''}</b>
-      {!feed.local && <button type="button" onClick={() => setHidden(v => !v)}>{hidden ? 'Show locally' : 'Hide locally'}</button>}
-    </div>
-    {hidden && <p>Camera hidden locally</p>}
+    return () => { track.detach(element); };
+  }, [track]);
+  return <article className={`voice-participant-tile${member.speaking ? ' is-speaking' : ''}`}>
+    {track ? <video ref={video} autoPlay playsInline muted
+      className={member.isLocal ? 'voice-camera-mirrored' : undefined}
+      aria-label={member.name + ' camera'} /> :
+      <div className="voice-participant-avatar" aria-hidden="true">{member.name.slice(0, 1).toUpperCase()}</div>}
+    <div className="voice-participant-label">{member.muted && <MicOff size={14} aria-label="Microphone muted" />}
+      <span>{member.name}{member.isLocal ? ' (you)' : ''}</span></div>
+    {!member.isLocal && <details className="voice-tile-menu">
+      <summary aria-label={`Controls for ${member.name}`}>...</summary>
+      <div>{feed && <button type="button" onClick={() => setHidden(value => !value)}>{hidden ? 'Show camera locally' : 'Hide camera locally'}</button>}
+        {audioControls}</div>
+    </details>}
+    {hidden && feed && <span className="voice-camera-hidden">Camera hidden locally</span>}
   </article>;
 }

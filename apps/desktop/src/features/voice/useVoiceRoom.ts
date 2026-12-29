@@ -77,7 +77,7 @@ function participantMember(participant: Participant, local: boolean, speakers: S
   const displayName = participant.name || participant.identity;
   return {
     identity: participant.identity,
-    name: `${displayName} Ã‚Â· ${participant.identity.slice(-4)}`,
+    name: `${displayName} · ${participant.identity.slice(-4)}`,
     isLocal: local,
     speaking: speakers.has(participant.identity),
     muted: !participant.isMicrophoneEnabled,
@@ -634,9 +634,9 @@ export function useVoiceRoom() {
             }
           });
           if (previous) {
-            setSharePerformance(`Capture ${rate(native.frames, previous.native)} FPS Ã‚Â· Bridge ${rate(bridge.accepted, previous.bridge)} FPS`
-              + ` Ã‚Â· Resize ${native.resizeWallMsPerFrame.toFixed(1)} ms Ã‚Â· Bridge drops ${bridge.backpressureDrops + bridge.overwritten}`
-              + (layers.length ? ` Ã‚Â· Encoded ${layers.join(' / ')}` : ''));
+            setSharePerformance(`Capture ${rate(native.frames, previous.native)} FPS · Bridge ${rate(bridge.accepted, previous.bridge)} FPS`
+              + ` · Resize ${native.resizeWallMsPerFrame.toFixed(1)} ms · Bridge drops ${bridge.backpressureDrops + bridge.overwritten}`
+              + (layers.length ? ` · Encoded ${layers.join(' / ')}` : ''));
           }
           previous = { time, native: native.frames, bridge: bridge.accepted, encoded };
           timer = window.setTimeout(() => void check(), 1000);

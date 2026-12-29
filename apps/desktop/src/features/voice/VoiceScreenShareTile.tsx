@@ -59,7 +59,7 @@ export const VoiceScreenShareTile: React.FC<Props> = ({ share, focused, onFocus,
       const fps = elapsed > 0 ? Math.max(0, (total - dropped) * 1000 / elapsed) : 0;
       const valid = elapsed > 0 && total > 0 && dropped >= 0;
       previous = { time: now, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames };
-      if (video.videoWidth) setResolution(`${video.videoWidth}×${video.videoHeight} · ${fps.toFixed(1)} FPS`);
+      if (video.videoWidth) setResolution(`${video.videoWidth}×${video.videoHeight}`);
       if (autoQuality && focused && share.publication && valid) {
         bad = dropped / total > 0.05 || fps < 27 ? bad + 1 : 0;
         goodMs = fps >= 29 && dropped / total <= 0.05 ? goodMs + elapsed : 0;
