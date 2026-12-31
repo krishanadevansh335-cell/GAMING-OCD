@@ -24,12 +24,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://cdn.cloudflare.steamstatic.com data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:47831 ws://127.0.0.1:47831 ws://localhost:5173; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://cdn.cloudflare.steamstatic.com data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:47831 ws://127.0.0.1:47831 ws://localhost:5173 ws://localhost:5179 http://127.0.0.1:8787 http://127.0.0.1:8797 ws://127.0.0.1:7880 wss://*.livekit.cloud https://*.livekit.cloud; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -37,5 +38,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/krishanadevansh335-cell/GAMING-OCD-Releases/releases/latest/download/latest.json"],
+      "pubkey": "PUBLIC_UPDATER_KEY_PLACEHOLDER"
+    }
   }
 }

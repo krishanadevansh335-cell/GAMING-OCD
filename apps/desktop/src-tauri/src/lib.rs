@@ -3,6 +3,8 @@ mod commands;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::system::get_system_summary,
             commands::games::list_games,
@@ -41,6 +43,19 @@ pub fn run() {
             commands::audio::get_mumble_status,
             commands::audio::launch_mumble,
             commands::audio::list_audio_devices,
+            commands::push_to_talk::watch_push_to_talk,
+            commands::push_to_talk::stop_push_to_talk,
+            #[cfg(windows)]
+            commands::screen_capture::list_native_poc_windows,
+            #[cfg(windows)]
+            commands::screen_capture::start_native_poc_capture,
+            #[cfg(windows)]
+            commands::screen_capture::stop_native_poc_capture,
+            #[cfg(windows)]
+            commands::screen_capture::native_poc_capture_stats,
+            commands::loopback_poc::loopback_start,
+            commands::loopback_poc::loopback_read,
+            commands::loopback_poc::loopback_stop,
             commands::communication::communication_register,
             commands::communication::communication_login,
             commands::communication::communication_logout,
@@ -49,6 +64,8 @@ pub fn run() {
             commands::communication::communication_update_profile,
             commands::communication::communication_api_request,
             commands::communication::communication_connection_status,
+            commands::communication::online_voice_request,
+            commands::communication::online_squad_action,
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
         ])

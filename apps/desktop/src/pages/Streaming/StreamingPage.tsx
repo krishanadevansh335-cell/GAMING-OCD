@@ -1,23 +1,42 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Circle, MonitorUp, Square, Video } from 'lucide-react';
 import { useRecordingStore } from '../../stores/useRecordingStore';
-import { useRoomStore } from '../../stores/useRoomStore';
+import { LiveKitRoomPanel, type LiveKitRoomPanelProps } from '../Audio/LiveKitRoomPanel';
+import { mediaService, type ObsStatus } from '../../services/mediaService';
 
-function SharedVideo({ stream, name }: { stream: MediaStream; name: string }) {
-  return (
-    <div className="space-y-2">
-      <video autoPlay playsInline muted controls ref={element => { if (element) element.srcObject = stream; }}
-        className="aspect-video w-full rounded-xl bg-black" />
-      <p className="text-sm text-neutral-400">{name} · Screen share</p>
-    </div>
-  );
-}
-
-export const StreamingPage: React.FC = () => {
+export const StreamingPage: React.FC<LiveKitRoomPanelProps> = voiceProps => {
   const recording = useRecordingStore();
-  const room = useRoomStore();
   const [quality, setQuality] = useState<'balanced' | 'high' | 'ultra'>('high');
   const [microphone, setMicrophone] = useState(true);
+  const [obs, setObs] = useState<ObsStatus | null>(null);
+  const [obsBusy, setObsBusy] = useState(false);
+  const [obsMessage, setObsMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void mediaService.obsStatus().then(status => {
+      if (active) setObs(status);
+    }).catch(error => {
+      if (active) {
+        setObs({ available: false, installation: null });
+        setObsMessage(String(error));
+      }
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function openObs(mode: 'open' | 'stream' | 'record') {
+    setObsBusy(true);
+    setObsMessage('');
+    try {
+      await mediaService.openObs(mode);
+      setObsMessage(mode === 'open' ? 'OBS Studio opened.' : `OBS Studio was asked to ${mode === 'stream' ? 'start streaming' : 'start recording'}.`);
+    } catch (error) {
+      setObsMessage(String(error));
+    } finally {
+      setObsBusy(false);
+    }
+  }
   return (
     <div className="gcc-content-page gcc-streaming-page">
       <header className="gcc-page-header">
@@ -50,11 +69,18 @@ export const StreamingPage: React.FC = () => {
       </section>
       <section className="space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
         <h3 className="flex items-center gap-2 font-bold text-white"><MonitorUp className="h-5 w-5 text-cyan-400" /> Room screen sharing</h3>
-        <p className="text-sm text-neutral-400">{room.connected ? 'Share your screen with people in your voice room.' : 'Host or join a voice room from Audio to share your screen.'}</p>
-        <button disabled={!room.connected} onClick={() => void room.toggleShare()}
-          className="rounded-lg border border-cyan-700 px-4 py-2 text-sm font-semibold text-cyan-300 disabled:opacity-40">{room.sharing ? 'Stop sharing' : 'Share screen'}</button>
-        {room.error && <p role="status" className="text-sm text-rose-300">{room.error}</p>}
-        {room.people.filter(person => person.stream).map(person => <SharedVideo key={person.id} stream={person.stream!} name={person.name} />)}
+        <p className="text-sm text-neutral-400">Join the same LiveKit voice room used by Audio, then share your screen with its participants.</p>
+        <LiveKitRoomPanel {...voiceProps} />
+      </section>
+      <section className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/50 p-5">
+        <h3 className="flex items-center gap-2 font-bold text-white"><Video className="h-5 w-5 text-cyan-400" /> OBS Studio</h3>
+        <p className="text-sm text-neutral-400">{obs?.available ? `Detected · ${obs.installation}` : obs ? 'OBS Studio was not found in its default install location or PATH.' : 'Checking for OBS Studio…'}</p>
+        <div className="flex flex-wrap gap-2">
+          <button disabled={!obs?.available || obsBusy} onClick={() => void openObs('open')} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm font-semibold text-neutral-200 disabled:opacity-40">Open OBS</button>
+          <button disabled={!obs?.available || obsBusy} onClick={() => void openObs('stream')} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm font-semibold text-neutral-200 disabled:opacity-40">Start stream</button>
+          <button disabled={!obs?.available || obsBusy} onClick={() => void openObs('record')} className="rounded-lg border border-neutral-700 px-3 py-2 text-sm font-semibold text-neutral-200 disabled:opacity-40">Start OBS recording</button>
+        </div>
+        {obsMessage && <p role="status" className="text-xs text-neutral-300">{obsMessage}</p>}
       </section>
       </div>
     </div>

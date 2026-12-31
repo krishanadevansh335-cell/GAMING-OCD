@@ -10,10 +10,14 @@ pub struct SystemSummary {
 
 #[tauri::command]
 pub fn get_system_summary() -> SystemSummary {
+    let hostname = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Unknown device".to_string());
     SystemSummary {
         os_name: std::env::consts::OS.to_string(),
-        hostname: "Gaming-Rig".to_string(),
+        hostname,
         arch: std::env::consts::ARCH.to_string(),
-        active_game_mode: true,
+        // Game Mode detection is not provided by the current platform layer.
+        active_game_mode: false,
     }
 }

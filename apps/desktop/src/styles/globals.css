@@ -82,7 +82,9 @@
 .gcc-pin, .gcc-mobile-close { flex: 0 0 auto; color: var(--gcc-muted); border: 1px solid var(--gcc-border); border-radius: 8px; padding: 3px 8px; }
 .gcc-pin:hover, .gcc-mobile-close:hover { color: var(--gcc-bright); }
 .gcc-mobile-close, .gcc-menu-button, .gcc-mobile-scrim { display: none; }
-.gcc-nav { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; overflow-x: hidden; flex: 1; }
+.gcc-nav { display: flex; flex-direction: column; gap: 5px; overflow-x: hidden; }
+.gcc-nav-main { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+.gcc-nav-utility { flex: 0 0 auto; padding-top: 10px; border-top: 1px solid var(--gcc-border); }
 .gcc-nav-item {
   display: flex; align-items: center; gap: 13px; width: 100%; min-height: 42px;
   padding: 0 14px; border: 1px solid transparent; border-radius: 10px;
@@ -276,4 +278,311 @@
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+.gcc-livekit-room { margin-top: 20px; overflow: hidden; border: 1px solid #243b30; border-radius: 16px; background: linear-gradient(135deg, rgba(13,23,18,.96), rgba(9,13,11,.96)); }
+.gcc-livekit-room-head { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 20px; border-bottom:1px solid #203229; }
+.gcc-livekit-room-head h3 { margin:0; color:#eef2ef; font-size:18px; font-weight:750; }
+.gcc-livekit-room-head p { margin:4px 0 0; color:#9aa59e; font-size:12px; }
+.gcc-livekit-room-head label { display:flex; align-items:center; gap:9px; color:#aeb9b1; font-size:12px; }
+.gcc-livekit-room-head select { min-width:150px; border:1px solid #30443a; border-radius:8px; padding:8px 10px; color:#eef2ef; background:#0a100d; }
+.gcc-livekit-room .voice-room-stage { min-height:470px; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:auto; padding:24px 20px 76px; color:#eef2ef; background:radial-gradient(ellipse at 50% 38%,#17261e,#0c120f 70%); }
+.gcc-livekit-room .voice-stage-heading { display:flex; flex-direction:column; align-items:center; text-align:center; }
+.gcc-livekit-room .voice-pulse { width:58px; height:58px; display:grid; place-items:center; border:1px solid #28523c; border-radius:18px; color:#3dd28d; background:#10251a; box-shadow:0 0 30px #28bd7130; }
+.gcc-livekit-room .voice-stage-heading h1,.gcc-livekit-room .voice-lobby-card h1 { margin:12px 0 4px; color:#f2f6f3; font-size:22px; font-weight:750; }
+.gcc-livekit-room .voice-stage-heading p,.gcc-livekit-room .voice-lobby-card p { margin:0; color:#a6b2aa; font-size:13px; }
+.gcc-livekit-room .voice-lobby-card { width:min(100%,460px); display:flex; flex-direction:column; align-items:center; gap:11px; text-align:center; }
+.gcc-livekit-room .voice-lobby-occupants { width:100%; display:flex; flex-direction:column; gap:7px; margin:12px 0 2px; padding:13px 15px; border:1px solid #26392e; border-radius:10px; background:#0b100d; text-align:left; }
+.gcc-livekit-room .voice-lobby-occupants b { margin-bottom:2px; color:#43ce8e; font-size:10px; letter-spacing:.09em; }
+.gcc-livekit-room .voice-lobby-occupants span { overflow:hidden; color:#c4cec7; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.gcc-livekit-room .join-voice-button { border:0; border-radius:8px; margin-top:6px; padding:10px 16px; color:#05120b; background:#25c47a; font-size:12px; font-weight:750; }
+.gcc-livekit-room .join-voice-button:disabled { opacity:.55; cursor:wait; }
+.gcc-livekit-room .voice-content-grid { width:min(100%,1000px); display:flex; flex-wrap:wrap; justify-content:center; align-items:stretch; gap:12px; margin:24px 0 18px; }
+.gcc-livekit-room .voice-member { width:130px; min-height:108px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; border:1px solid #2b3c32; border-radius:11px; background:#111a14; }
+.gcc-livekit-room .voice-member .social-avatar { width:38px; height:38px; flex:0 0 38px; display:grid; place-items:center; position:relative; border-radius:50%; color:white; background:#178952; font-weight:750; }
+.gcc-livekit-room .voice-member .social-avatar i { position:absolute; right:-1px; bottom:-1px; width:10px; height:10px; border:2px solid #111a14; border-radius:50%; background:#78847b; }
+.gcc-livekit-room .voice-member .social-avatar i.self-online { background:#27d987; }
+.gcc-livekit-room .voice-member b { max-width:120px; overflow:hidden; color:#e8eee9; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+.gcc-livekit-room .voice-member span { color:#94a198; font-size:10px; }
+.gcc-livekit-room .voice-member-speaking { border-color:#2dbd78; box-shadow:0 0 0 2px #25c47a20; }
+.gcc-livekit-room .voice-share-tile { position:relative; display:block; width:min(46%,380px); min-width:210px; aspect-ratio:16/9; overflow:hidden; padding:0; border:1px solid #344a3b; border-radius:10px; color:#fff; background:#090d0b; text-align:left; cursor:pointer; }
+.gcc-livekit-room .voice-share-tile:hover { border-color:#35c780; }
+.gcc-livekit-room .voice-share-tile video { display:block; width:100%; height:100%; object-fit:contain; background:#070907; }
+.gcc-livekit-room .voice-share-placeholder { width:100%; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:#42d08c; background:linear-gradient(145deg,#17251c,#090d0b); }
+.gcc-livekit-room .voice-share-placeholder span { color:#c3cec6; font-size:11px; }
+.gcc-livekit-room .voice-share-live { position:absolute; top:8px; left:8px; padding:3px 7px; border-radius:4px; color:white; background:#dc3545; font-size:9px; font-weight:800; letter-spacing:.05em; }
+.gcc-livekit-room .voice-share-caption { position:absolute; right:0; bottom:0; left:0; display:flex; flex-direction:column; gap:3px; padding:18px 10px 8px; background:linear-gradient(transparent,#000d); }
+.gcc-livekit-room .voice-share-caption b { overflow:hidden; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.gcc-livekit-room .voice-share-caption small { color:#d1d9d3; font-size:9px; }
+.gcc-livekit-room .voice-control-dock { position:absolute; right:16px; bottom:14px; left:16px; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; border:1px solid #2b3c32; border-radius:10px; background:#0b100deF; }
+.gcc-livekit-room .voice-control-status { display:flex; align-items:center; gap:8px; }
+.gcc-livekit-room .connection-dot { width:8px; height:8px; border-radius:50%; background:#28cf80; box-shadow:0 0 8px #28cf8088; }
+.gcc-livekit-room .voice-control-status>div { display:flex; flex-direction:column; gap:3px; }
+.gcc-livekit-room .voice-control-status b { color:#e8eee9; font-size:11px; }
+.gcc-livekit-room .voice-control-status small { color:#91a097; font-size:9px; }
+.gcc-livekit-room .voice-control-status .voice-push-to-talk-active { color:#54efa2; font-weight:700; }
+.gcc-livekit-room .voice-controls { display:flex; gap:6px; }
+.gcc-livekit-room .voice-noise-control { position:relative; }
+.gcc-livekit-room .voice-mic-panel { position:absolute; z-index:5; right:0; bottom:calc(100% + 10px); display:grid; gap:12px; width:min(258px, calc(100vw - 88px)); padding:13px; border:1px solid #34473b; border-radius:10px; background:#142019; box-shadow:0 8px 24px #0008; color:#e8eee9; font-size:13px; }
+.gcc-livekit-room .voice-mic-switch-row,.gcc-livekit-room .voice-mic-test-row { display:flex; align-items:center; gap:10px; }
+.gcc-livekit-room .voice-mic-switch-row { justify-content:space-between; font-weight:650; }
+.gcc-livekit-room .voice-mic-switch-row input { appearance:none; position:relative; width:36px; height:20px; border-radius:12px; background:#37483e; cursor:pointer; flex:none; }
+.gcc-livekit-room .voice-mic-switch-row input::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:#f0f6f1; transition:transform .15s; }
+.gcc-livekit-room .voice-mic-switch-row input:checked { background:#178956; }
+.gcc-livekit-room .voice-mic-switch-row input:checked::after { transform:translateX(16px); }
+.gcc-livekit-room .voice-mic-switch-row input:disabled { opacity:.55; cursor:default; }
+.gcc-livekit-room .voice-mic-switch-row input:focus-visible { outline:2px solid #54efa2; outline-offset:2px; }
+.gcc-livekit-room .voice-controls .voice-mic-test-row button { width:auto; min-width:48px; height:29px; padding:0 8px; flex:none; }
+.gcc-livekit-room .voice-mic-panel p { color:#ffbd75; margin:0; font-size:12px; }
+.gcc-livekit-room .voice-mic-meter { flex:1; min-width:0; height:13px; display:flex; align-items:stretch; gap:3px; pointer-events:none; }
+.gcc-livekit-room .voice-mic-meter span { flex:1; min-width:0; border-radius:2px; background:#34453a; }
+.gcc-livekit-room .voice-mic-meter span[data-lit="true"] { background:#47a875; }
+.gcc-livekit-room .voice-mic-meter span[data-lit="true"][data-speaking="true"] { background:#54efa2; }
+.gcc-livekit-room .voice-controls button:disabled { opacity:.55; cursor:default; }
+.gcc-livekit-room .voice-controls button,.gcc-livekit-room .voice-focus-heading button { width:34px; height:34px; display:grid; place-items:center; border:1px solid #34473b; border-radius:8px; color:#e4ebe6; background:#17221b; }
+.gcc-livekit-room .voice-controls button:hover,.gcc-livekit-room .voice-focus-heading button:hover { background:#21352a; }
+.gcc-livekit-room .voice-controls button.control-active { color:#ff8a8a; border-color:#754345; background:#382326; }
+.gcc-livekit-room .voice-controls button.voice-sharing-active { color:#43dc93; border-color:#308353; background:#183626; }
+.gcc-livekit-room .voice-controls button.leave-call { color:#fff; border-color:#c8464c; background:#bd343e; }
+.gcc-livekit-room .voice-room-stage-focused { justify-content:flex-start; padding:16px 16px 76px; }
+.gcc-livekit-room .voice-focus-heading { width:100%; display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.gcc-livekit-room .voice-focus-heading b { color:#eef2ef; font-size:14px; }
+.gcc-livekit-room .voice-focus-heading span { flex:1; color:#9eaaa2; font-size:11px; }
+.gcc-livekit-room .voice-content-grid.voice-focus-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); align-items:start; width:min(100%,1100px); margin:0; }
+.gcc-livekit-room .voice-focus-grid > .voice-focus-main { grid-column:1/-1; grid-row:1; width:100%; min-width:0; display:grid; place-items:center; }
+.gcc-livekit-room .voice-focus-main .voice-share-tile { width:min(100%,1100px); min-height:250px; aspect-ratio:16/9; }
+.gcc-audio-page > .gcc-livekit-room:has(.voice-room-stage-focused) { backdrop-filter:none; background:#101812; }
+.gcc-livekit-room .voice-share-tile-focused { contain:paint; }
+.gcc-livekit-room .voice-share-tile-focused video { transform:translateZ(0); }
+.gcc-livekit-room .voice-share-tile-focused .voice-share-caption { left:8px; right:auto; bottom:8px; max-width:calc(100% - 16px); padding:5px 8px; border-radius:6px; background:#101812; }
+.gcc-livekit-room .voice-share-card { width:min(46%,380px); min-width:210px; align-self:flex-start; }
+.gcc-livekit-room .voice-share-card .voice-share-tile { width:100%; min-width:0; }
+.gcc-livekit-room .voice-focus-audio { width:min(100%,420px); align-self:flex-end; margin-bottom:8px; }
+.gcc-livekit-room .voice-focus-grid > .voice-share-card:not(.voice-focus-main) { width:100%; max-width:190px; min-width:0; }
+.gcc-livekit-room .voice-listener-menu { width:100%; padding:0 7px 6px; }
+.gcc-livekit-room .voice-listener-menu summary { width:max-content; max-width:100%; margin:0 auto; cursor:pointer; color:#b8dec9; font-size:10px; }
+.gcc-livekit-room .listener-audio-controls { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-top:6px; padding:6px; border:1px solid #344a3b; border-radius:8px; background:#111a14; }
+.gcc-livekit-room .listener-audio-controls label { display:grid; gap:3px; flex:1; min-width:90px; }
+.gcc-livekit-room .listener-audio-controls label span { display:flex; justify-content:space-between; gap:4px; color:#d4e0d8; font-size:10px; }
+.gcc-livekit-room .listener-audio-controls input { width:100%; min-width:0; accent-color:#43ce8e; }
+.gcc-livekit-room .listener-audio-controls button { display:inline-flex; align-items:center; gap:4px; border-radius:5px; padding:4px; color:#d4e0d8; background:#1f3026; font-size:10px; }
+.gcc-livekit-room .listener-audio-controls button[aria-pressed="true"] { color:#ff9b9b; background:#382326; }
+@media (max-width: 700px) { .gcc-livekit-room .voice-content-grid .voice-share-card { width:100%; min-width:0; } }
+.gcc-livekit-room .voice-notice { color:#ffbd75; font-size:12px; }
+@media (max-width: 700px) { .gcc-livekit-room-head { align-items:flex-start; flex-direction:column; }.gcc-livekit-room .voice-room-stage { min-height:520px; padding-right:10px; padding-left:10px; }.gcc-livekit-room .voice-control-dock { right:8px; left:8px; }.gcc-livekit-room .voice-control-status small { max-width:140px; }.gcc-livekit-room .voice-controls { gap:3px; }.gcc-livekit-room .voice-controls button { width:31px; height:31px; }.gcc-livekit-room .voice-share-tile { width:100%; min-width:0; } }
+.window-share-picker { width: min(480px, calc(100vw - 32px)); padding: 22px; border: 1px solid #34473b; border-radius: 14px; background: #16231c; color: #eef2ef; }
+.window-share-picker::backdrop { background: #0009; }
+.window-share-picker h2 { margin: 0 0 16px; font-size: 18px; }
+.window-share-picker label { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+.window-share-picker select { min-width: 0; flex: 1; padding: 6px; color: inherit; background: #101b14; border: 1px solid #34473b; border-radius: 6px; }
+.window-share-picker footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.window-share-picker button { padding: 7px 10px; border: 1px solid #34473b; border-radius: 7px; }
+.window-share-picker button:disabled { opacity: .5; }
+
+/* Connected call tiles */
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) {
+  --voice-tile-width: 560px;
+  height: clamp(470px, 65vh, 850px);
+  min-height: 0;
+  justify-content: flex-start;
+  overflow: hidden;
+  padding: 16px;
+  gap: 6px;
+}
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  max-width: calc(var(--voice-tile-width) * 2 + 12px);
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  gap: 12px;
+}
+.gcc-livekit-room .voice-participant-tile {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, var(--voice-tile-width, 560px));
+  flex: 0 1 min(100%, var(--voice-tile-width, 560px));
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  background: #572D28;
+  display: grid;
+  place-items: center;
+}
+.gcc-livekit-room .voice-participant-tile.is-speaking {
+  border-color: #36d98b;
+  box-shadow: inset 0 0 0 1px #36d98b;
+}
+.gcc-livekit-room .voice-participant-tile video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gcc-livekit-room .voice-participant-tile video.voice-camera-mirrored { transform: scaleX(-1); }
+.gcc-livekit-room .voice-participant-avatar {
+  width: clamp(44px, 18%, 90px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #8b5149;
+  color: #fff;
+  font-size: clamp(22px, 3vw, 40px);
+  font-weight: 750;
+}
+.gcc-livekit-room .voice-participant-label {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #17100ed9;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+.gcc-livekit-room .voice-participant-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gcc-livekit-room .voice-tile-menu { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.gcc-livekit-room .voice-tile-menu summary { list-style: none; cursor: pointer; border-radius: 6px; padding: 2px 8px 7px; color: white; background: #17100ed9; }
+.gcc-livekit-room .voice-tile-menu > div { position: absolute; right: 0; top: 100%; width: min(220px, 60vw); padding: 8px; background: #142019; border: 1px solid #34473b; border-radius: 8px; }
+.gcc-livekit-room .voice-tile-menu button { color: #e8eee9; cursor: pointer; font-size: 12px; }
+.gcc-livekit-room .voice-camera-hidden { position: absolute; top: 8px; left: 8px; font-size: 11px; color: #fff; }
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-share-card {
+  width: min(100%, var(--voice-tile-width));
+  flex: 0 1 min(100%, var(--voice-tile-width));
+  min-width: 0;
+}
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-control-dock {
+  position: static;
+  width: 100%;
+  flex: 0 0 auto;
+  margin-top: auto;
+}
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-controls { flex-shrink: 0; }
+@media (max-width: 700px) {
+  .gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) { padding: 8px; }
+  .gcc-livekit-room .voice-control-status { min-width: 0; }
+  .gcc-livekit-room .voice-control-status small { overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Size the call columns from the available room width. */
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) {
+  container-type: inline-size;
+}
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  justify-content: center;
+  max-width: calc(var(--voice-tile-width) + 8px);
+}
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid:not([data-tile-count="1"]):not([data-tile-count="0"]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: calc(var(--voice-tile-width) * 2 + 20px);
+}
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid > .voice-participant-tile,
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid > .voice-share-card {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+@container (max-width: 420px) {
+  .gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid:not([data-tile-count="1"]):not([data-tile-count="0"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (min-width: 900px) {
+  .gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid[data-tile-count="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: calc(var(--voice-tile-width) * 3 + 32px);
+  }
+}
+
+.gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid:not([data-tile-count="1"]) > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: calc((100% - 12px) / 2);
+}
+@container (min-width: 900px) {
+  .gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid[data-tile-count="3"] > :last-child:nth-child(odd) {
+    grid-column: auto;
+    width: 100%;
+  }
+}
+@container (max-width: 420px) {
+  .gcc-livekit-room .voice-room-stage:not(.voice-room-stage-focused) .voice-content-grid:not([data-tile-count="1"]) > :last-child:nth-child(odd) {
+    grid-column: auto;
+    width: 100%;
+  }
+}
+
+.gcc-livekit-room .voice-soundboard-anchor { position: relative; }
+.gcc-livekit-room .voice-soundboard-panel {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: min(360px, calc(100vw - 48px));
+  max-height: min(440px, 50vh);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid #34473b;
+  border-radius: 12px;
+  background: #142019;
+  box-shadow: 0 8px 24px #0008;
+  color: #e8eee9;
+  font-size: 12px;
+}
+.gcc-livekit-room .voice-soundboard-panel header,
+.gcc-livekit-room .soundboard-filters,
+.gcc-livekit-room .soundboard-pages,
+.gcc-livekit-room .soundboard-preferences,
+.gcc-livekit-room .soundboard-item-actions { display: flex; align-items: center; gap: 7px; }
+.gcc-livekit-room .voice-soundboard-panel header { justify-content: space-between; font-size: 15px; }
+.gcc-livekit-room .voice-soundboard-panel button,
+.gcc-livekit-room .voice-soundboard-panel input:not([type="checkbox"]):not([type="range"]),
+.gcc-livekit-room .voice-soundboard-panel select {
+  width: auto; height: auto; min-width: 0; padding: 5px 7px;
+  border: 1px solid #34473b; border-radius: 6px; background: #1b2b21; color: #e8eee9;
+}
+.gcc-livekit-room .voice-soundboard-panel input[type="search"] { width: 100% !important; }
+.gcc-livekit-room .voice-soundboard-panel button[aria-pressed="true"] { color: #54efa2; border-color: #308353; }
+.gcc-livekit-room .voice-soundboard-panel button:disabled { opacity: .5; cursor: default; }
+.gcc-livekit-room .soundboard-filters { flex-wrap: wrap; }
+.gcc-livekit-room .soundboard-library {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  max-height: 180px; overflow: auto; flex: 0 0 auto;
+}
+.gcc-livekit-room .soundboard-item { min-width: 0; padding: 4px; border: 1px solid #30443a; border-radius: 8px; }
+.gcc-livekit-room .soundboard-item .soundboard-play {
+  display: flex; flex-direction: column; align-items: center; width: 100%; border: 0; gap: 4px;
+}
+.gcc-livekit-room .soundboard-play span { font-size: 23px; }
+.gcc-livekit-room .soundboard-play b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gcc-livekit-room .soundboard-pages { justify-content: space-between; }
+.gcc-livekit-room .soundboard-preferences { flex-wrap: wrap; }
+.gcc-livekit-room .soundboard-preferences label { display: flex; align-items: center; gap: 5px; }
+.gcc-livekit-room .soundboard-uploads, .gcc-livekit-room .soundboard-edit,
+.gcc-livekit-room .soundboard-uploads > div { display: grid; gap: 5px; }
+.gcc-livekit-room .voice-soundboard-panel [role="alert"] { color: #ffbd75; }
+.gcc-livekit-room .voice-tile-sound-emoji {
+  position: absolute; bottom: 8px; right: 8px; padding: 4px 7px;
+  border-radius: 8px; background: #17100ed9; font-size: 22px;
 }

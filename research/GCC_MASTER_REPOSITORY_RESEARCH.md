@@ -1,7 +1,7 @@
 # GAMING-OCD Architecture and Repository Research
 
-**Status:** Consolidated research note; reviewed against the local `NEEL` checkout and the existing `research/` documents.
-**Scope:** Architecture audit, source-evidence map, reference-project decisions, platform/security assessment, roadmap, and explicit research gaps.
+**Status:** Consolidated research note; reviewed against the local `NEEL` checkout and the existing `research/` documents.  
+**Scope:** Architecture audit, source-evidence map, reference-project decisions, platform/security assessment, roadmap, and explicit research gaps.  
 **Important:** This is not a claim that all requested external repositories were freshly cloned and fully inspected. Network DNS was unavailable to the local Git client during this pass. Existing pinned reports are cited where present; web evidence and unpinned findings are marked separately.
 
 ## 1. Executive assessment

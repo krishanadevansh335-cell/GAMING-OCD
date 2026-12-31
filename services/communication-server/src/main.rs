@@ -25,7 +25,9 @@ use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
 
+mod voice;
 mod social;
+mod soundboard;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -55,9 +57,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!().run(&db).await?;
     let (presence, _) = broadcast::channel(512);
     let app = build_router(AppState { db, presence });
-    let addr: SocketAddr = env::var("GCC_COMMUNICATION_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:47832".into())
-        .parse()?;
+    let bind = env::var("GCC_COMMUNICATION_BIND").unwrap_or_else(|_| {
+        env::var("PORT").map(|port| format!("0.0.0.0:{port}"))
+            .unwrap_or_else(|_| "127.0.0.1:47832".into())
+    });
+    let addr: SocketAddr = bind.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "communication server listening");
     axum::serve(listener, app).await?;
@@ -66,6 +70,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn build_router(state: AppState) -> Router {
     Router::new()
+        .merge(voice::router())
+        .merge(soundboard::router())
         .route(
             "/v1/health",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
@@ -128,6 +134,34 @@ fn validate_email(email: &str) -> ApiResult<String> {
 fn token_hash(t: &str) -> Vec<u8> {
     Sha256::digest(t.as_bytes()).to_vec()
 }
+
+// Bound memory-intensive password work without blocking Tokio's I/O workers.
+async fn password_work<F, T>(work: F) -> ApiResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    static SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    let permit = SLOTS.get_or_init(|| tokio::sync::Semaphore::new(4)).try_acquire()
+        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "Authentication is busy. Try again shortly."))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    }).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Authentication failed."))
+}
+// Per-identifier protection supplements the public reverse proxy's IP limits.
+fn allow_auth_attempt(identifier: &str) -> bool {
+    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
+    static ATTEMPTS: OnceLock<Mutex<HashMap<Vec<u8>, (Instant, u32)>>> = OnceLock::new();
+    let Ok(mut attempts) = ATTEMPTS.get_or_init(Default::default).lock() else { return false; };
+    let now = Instant::now();
+    attempts.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+    let key = token_hash(&identifier.trim().to_ascii_lowercase());
+    if attempts.len() >= 10000 && !attempts.contains_key(&key) { return false; }
+    let entry = attempts.entry(key).or_insert((now, 0));
+    entry.1 += 1;
+    entry.1 <= 20
+}
 fn create_token() -> String {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
@@ -174,17 +208,15 @@ async fn register(
 ) -> ApiResult<(StatusCode, Json<AuthResponse>)> {
     validate_credentials(&c)?;
     let email = validate_email(&c.email)?;
+    if !allow_auth_attempt(&email) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later."));
+    }
     let username = c.username.trim().to_ascii_lowercase();
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(c.password.as_bytes(), &salt)
-        .map_err(|_| {
-            ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not hash password.",
-            )
-        })?
-        .to_string();
+    let password = c.password.clone();
+    let hash = password_work(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default().hash_password(password.as_bytes(), &salt).map(|hash| hash.to_string())
+    }).await?.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Could not hash password."))?;
     let id = Uuid::new_v4();
     let mut tx =
         s.db.begin()
@@ -231,6 +263,9 @@ async fn login(
         ));
     }
     let identity = c.email_or_username.trim().to_ascii_lowercase();
+    if !allow_auth_attempt(&identity) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later."));
+    }
     let row = sqlx::query("SELECT id,password_hash,disabled_at FROM users WHERE lower(username)=$1 OR lower(email)=$1")
         .bind(identity)
         .fetch_optional(&s.db)
@@ -241,17 +276,15 @@ async fn login(
             "Invalid username or password.",
         ))?;
     let stored_hash: String = row.get("password_hash");
-    let parsed = PasswordHash::new(&stored_hash).map_err(|_| {
-        ApiError(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Account credentials are invalid.",
-        )
-    })?;
-    if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some()
-        || Argon2::default()
-            .verify_password(c.password.as_bytes(), &parsed)
-            .is_err()
-    {
+    if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some() {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "Invalid username or password."));
+    }
+    let password = c.password;
+    let verified = password_work(move || {
+        PasswordHash::new(&stored_hash).is_ok_and(|parsed|
+            Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+    }).await?;
+    if !verified {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
@@ -406,6 +439,10 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
             event = presence_events.recv() => if let Ok(event) = event {
                 let visible = match &event {
                     ServerEvent::Social { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
+                    ServerEvent::Soundboard { recipients, .. } => {
+                        if authenticated(&s.db, &headers).await.is_err() { break; }
+                        recipients.iter().any(|recipient| recipient == &user_id.to_string())
+                    },
                     _ => true,
                 };
                 if visible { let _ = socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await; }
@@ -986,9 +1023,9 @@ mod tests {
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 3);
-        assert_eq!(migrations[0].version, 1);
-        assert_eq!(migrations[1].version, 2);
-        assert_eq!(migrations[2].version, 3);
+        assert_eq!(migrations.len(), 6);
+        for (index, migration) in migrations.iter().enumerate() {
+            assert_eq!(migration.version, index as i64 + 1);
+        }
     }
 }

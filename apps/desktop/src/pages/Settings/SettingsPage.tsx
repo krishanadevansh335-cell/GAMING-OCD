@@ -1,12 +1,22 @@
 import React, { useState } from 'react';
-import { HardDrive, ShieldAlert, UserRound } from 'lucide-react';
+import { Download, HardDrive, RefreshCw, ShieldAlert, UserRound } from 'lucide-react';
 import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
+import { useUpdaterStore } from '../../store/useUpdaterStore';
+import { usePreferencesStore } from '../../store/usePreferencesStore';
+import { isTauri } from '@tauri-apps/api/core';
 
 export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
   const username = useLocalProfileStore(state => state.username);
   const saveUsername = useLocalProfileStore(state => state.saveUsername);
   const [draft, setDraft] = useState(username);
   const [notice, setNotice] = useState('');
+  const updateStatus = useUpdaterStore(s => s.status);
+  const pendingUpdate = useUpdaterStore(s => s.pendingUpdate);
+  const updateError = useUpdaterStore(s => s.error);
+  const checkForUpdate = useUpdaterStore(s => s.checkForUpdate);
+  const installUpdate = useUpdaterStore(s => s.installUpdate);
+  const autoCheckUpdates = usePreferencesStore(s => s.autoCheckUpdates);
+  const setAutoCheckUpdates = usePreferencesStore(s => s.setAutoCheckUpdates);
 
   return <div className="gcc-content-page gcc-settings-page">
     <header className="gcc-page-header">
@@ -32,6 +42,27 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
         <button className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-neutral-950">Save local name</button>
       </form>
       {notice && <p role="status" className="mt-2 text-xs text-neutral-400">{notice}</p>}
+    </section>
+
+    <section className="mb-5 max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">
+      <h3 className="font-bold text-neutral-100">Application updates</h3>
+      <p className="mt-2 text-sm text-neutral-400">GCC checks for signed updates and asks before installing one.</p>
+      <label className="mt-4 flex items-center justify-between gap-4 text-sm text-neutral-300">
+        Check automatically at startup
+        <input type="checkbox" checked={autoCheckUpdates} onChange={event => setAutoCheckUpdates(event.target.checked)} />
+      </label>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button disabled={!isTauri() || updateStatus === 'checking'} onClick={() => void checkForUpdate()}
+          className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 px-4 py-2 text-sm text-neutral-200 disabled:opacity-50">
+          <RefreshCw size={15} /> {updateStatus === 'checking' ? 'Checking…' : 'Check for updates'}
+        </button>
+        {pendingUpdate && <button onClick={() => void installUpdate()} className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-neutral-950">
+          <Download size={15} /> Install {pendingUpdate.version}
+        </button>}
+      </div>
+      {updateStatus === 'up-to-date' && <p role="status" className="mt-3 text-sm text-emerald-300">GCC is up to date.</p>}
+      {updateError && <p role="alert" className="mt-3 text-sm text-amber-300">{updateError}</p>}
+      {!isTauri() && <p className="mt-3 text-xs text-neutral-500">Update checks are available in the installed desktop app.</p>}
     </section>
 
     <section className="mb-5 max-w-3xl rounded-xl border border-neutral-800 bg-neutral-900/40 p-6">

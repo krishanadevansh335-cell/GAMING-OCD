@@ -52,6 +52,16 @@ pub enum ServerEvent {
         online: bool,
     },
     HeartbeatAck,
+    Soundboard {
+        #[serde(skip_serializing, default)]
+        recipients: Vec<String>,
+        room_id: String,
+        sound_id: String,
+        sender_id: String,
+        event_id: String,
+        emoji: String,
+        duration_ms: i32,
+    },
     Social {
         #[serde(skip_serializing, default)]
         recipients: Vec<String>,
@@ -73,7 +83,11 @@ impl CommunicationClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .expect("communication HTTP client initialization failed"),
         }
     }
 

@@ -11,10 +11,10 @@ dist-ssr/
 # Rust & Cargo
 target/
 **/*.rs.bk
-Cargo.lock
 
 # Tauri
 apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
 
 # Logs & Diagnostics
 logs/

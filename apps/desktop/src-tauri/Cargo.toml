@@ -21,6 +21,8 @@ gcc-communication = { path = "../../../crates/gcc-communication" }
 platform-windows = { path = "../../../platform/windows" }
 tauri = { version = "2.0", features = [] }
 tauri-plugin-opener = "2.0"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 axum = "0.8"
@@ -34,6 +36,7 @@ futures-util = "0.3"
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "=0.39.1"
 keyring = { version = "3.6", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

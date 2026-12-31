@@ -107,3 +107,10 @@
   .gcc-audio-experimental { max-width: 96px; text-align: center; white-space: normal; }
   .gcc-room-invite-row { flex-wrap: wrap; }
 }
+
+.gcc-livekit-room .voice-controls button.voice-camera-active { color: #65c58e; background: #19372a; }
+.voice-camera-tile { min-width: 0; overflow: hidden; border: 1px solid #33483d; border-radius: 12px; background: #101914; }
+.voice-camera-tile video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #090d0b; }
+.voice-camera-tile > div { display: flex; justify-content: space-between; align-items: center; padding: 8px; gap: 8px; }
+.voice-camera-settings { color: #b8c9bd; font-size: .85rem; }
+.voice-camera-settings label { display: inline-flex; gap: 6px; margin: 8px; }
