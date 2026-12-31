@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Shield, Plus, Trash2, Check } from 'lucide-react';
+import { Activity, Gauge, Save, Shield, Plus, Trash2, Check, Sliders } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { tauriBridge } from '../../services/tauriBridge';
 import { LivePerformance } from './LivePerformance';
@@ -8,6 +8,7 @@ import { FramePerformance } from './FramePerformance';
 import { HudControls } from './PerformanceHud';
 import { SaveManager } from './SaveManager';
 import { SystemStats } from '../../types/game';
+import './PerformancePage.css';
 
 export const PerformancePage: React.FC = () => {
   const [keepRunning, setKeepRunning] = useState<string[]>([]);
@@ -16,6 +17,7 @@ export const PerformancePage: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [system, setSystem] = useState<SystemStats | null>(null);
+  const [section, setSection] = useState<'telemetry' | 'fps' | 'gamemode' | 'hud'>('telemetry');
 
   useEffect(() => {
     if (isTauri()) {
@@ -56,28 +58,62 @@ export const PerformancePage: React.FC = () => {
   return (
     <div className="gcc-content-page gcc-performance-page">
       <header className="gcc-page-header">
-        <h2 className="text-2xl font-bold tracking-tight text-white">Performance &amp; Game Mode</h2>
-        <p className="text-sm text-neutral-400">
-          Configure power profiles and manage persistent processes kept running during Game Mode
-        </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight">Performance</h2>
+            <p className="text-sm">
+              Live system monitoring, frame capture and performance controls.
+            </p>
+          </div>
+        </div>
       </header>
 
-      <LivePerformance />
-      <GameModePresets />
-      <FramePerformance />
-      <HudControls />
-      <SaveManager />
+      <nav className="gcc-poster-tabs" aria-label="Performance sections">
+        {[
+          { id: 'telemetry', label: 'Live Telemetry', Icon: Activity },
+          { id: 'fps', label: 'FPS & Benchmarks', Icon: Gauge },
+          { id: 'gamemode', label: 'Game Mode', Icon: Sliders },
+          { id: 'hud', label: 'HUD & Saves', Icon: Save },
+        ].map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`gcc-poster-tab${section === id ? ' is-active' : ''}`}
+            aria-pressed={section === id}
+            onClick={() => setSection(id as typeof section)}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </nav>
 
-      {system?.bazzite && <section className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-5">
-        <h3 className="font-bold text-white">Bazzite environment</h3>
-        <p className="text-sm text-neutral-400">Bazzite detected · {system.steam_gaming_mode ? 'Steam Gaming Mode environment detected' : 'Desktop environment'}</p>
-        <p className="mt-2 text-xs text-neutral-400">Steam library discovery and URI handoff use the Linux adapter. Runtime verification on Bazzite is still pending.</p>
-      </section>}
+      {section === 'telemetry' && (
+        <>
+          <LivePerformance />
+          {system?.bazzite && <section className="gcc-card p-5">
+            <h3 className="font-bold">Bazzite environment</h3>
+            <p className="text-sm">Bazzite detected · {system.steam_gaming_mode ? 'Steam Gaming Mode environment detected' : 'Desktop environment'}</p>
+            <p className="mt-2 text-xs">Steam library discovery and URI handoff use the Linux adapter. Runtime verification on Bazzite is still pending.</p>
+          </section>}
+        </>
+      )}
 
-      {errorNotice && <p className="rounded-lg border border-rose-900/60 bg-rose-950/30 p-3 text-sm text-rose-300" role="alert">{errorNotice}</p>}
+      {section === 'fps' && <FramePerformance />}
 
-      {/* Persistent keep_running Whitelist Editor */}
-      <section className="gcc-card space-y-4">
+      {section === 'hud' && (
+        <div className="space-y-5">
+          <HudControls />
+          <SaveManager />
+        </div>
+      )}
+
+      {section === 'gamemode' && (
+        <div className="space-y-5">
+          <GameModePresets />
+          {errorNotice && <p className="rounded-lg border border-rose-900/60 bg-rose-950/30 p-3 text-sm text-rose-300" role="alert">{errorNotice}</p>}
+
+          {/* Persistent keep_running Whitelist Editor */}
+          <section className="gcc-card space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl border border-emerald-800/50 bg-emerald-950/40 text-emerald-400">
@@ -137,6 +173,8 @@ export const PerformancePage: React.FC = () => {
           </div>
         </div>
       </section>
+        </div>
+      )}
     </div>
   );
 };

@@ -2,11 +2,19 @@ import React, { useState } from 'react';
 import { Globe, HardDrive, ShieldAlert, UserRound } from 'lucide-react';
 import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
 import { useAppearanceStore, type ColorTheme } from '../../stores/useAppearanceStore';
+import { useGameStore } from '../../stores/useGameStore';
+import { displayFonts, displayFontForGame, type DisplayFont } from '../../services/adaptiveTypography';
+import { Card, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
 
 export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
   const username = useLocalProfileStore(state => state.username);
   const saveUsername = useLocalProfileStore(state => state.saveUsername);
-  const { theme, typography, setTheme, setAdaptive } = useAppearanceStore();
+  const { theme, typography, setTheme, setAdaptive, setGameFont } = useAppearanceStore();
+  const games = useGameStore(s => s.games);
+  const [fontGameId, setFontGameId] = useState('');
+  const fontGame = games.find(game => game.id === fontGameId) ?? games[0];
   const [draft, setDraft] = useState(username);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
 
@@ -17,9 +25,9 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
         <p>Manage your local profile, optional online communication account, and platform status.</p>
       </header>
 
-      <div className="grid max-w-5xl gap-5 lg:grid-cols-2">
-        <section className="gcc-card space-y-4 lg:col-span-2">
-          <h3 className="text-base font-bold text-neutral-100">Appearance</h3>
+      <div className="grid max-w-6xl gap-5 lg:grid-cols-2">
+        <Card className="gcc-card space-y-4 lg:col-span-2">
+          <CardHeader><CardTitle>Appearance</CardTitle><CardDescription>Theme and game title styling for this device.</CardDescription></CardHeader>
           <label className="block space-y-1 text-sm text-neutral-300">
             Color theme
             <select className="gcc-control" value={theme} onChange={event => setTheme(event.target.value as ColorTheme)}>
@@ -32,8 +40,27 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
             Adaptive game title typography
           </label>
           <p className="text-xs text-neutral-400">Game titles use the selected display font. Navigation, chat and settings retain the standard font.</p>
-        </section>
-        <section className="gcc-card flex flex-col gap-4 lg:col-span-2">
+          <div className="space-y-3 border-t border-white/15 pt-4">
+            <h4 className="text-sm font-semibold text-neutral-100">Game title appearance</h4>
+            {fontGame ? <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1 text-sm text-neutral-300">Game
+                  <select className="gcc-control" value={fontGame.id} onChange={event => setFontGameId(event.target.value)}>
+                    {games.map(game => <option key={game.id} value={game.id}>{game.title}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1 text-sm text-neutral-300">Title font
+                  <select className="gcc-control" disabled={!typography.enabled} value={typography.overrides[fontGame.id] ?? 'auto'} onChange={event => setGameFont(fontGame.id, event.target.value as DisplayFont)}>
+                    {displayFonts.map(font => <option key={font.id} value={font.id}>{font.label}</option>)}
+                  </select>
+                </label>
+              </div>
+              <p className="text-xl font-bold text-neutral-100" style={{ fontFamily: displayFontForGame(fontGame, typography) }}>{fontGame.title}</p>
+              <p className="text-xs text-neutral-400">Preview · Changes are saved automatically on this device.</p>
+            </> : <p className="text-xs text-neutral-400">Add a game in Game Launcher to customize its title font.</p>}
+          </div>
+        </Card>
+        <Card className="gcc-card flex flex-col gap-4 lg:col-span-2">
           <div className="flex flex-wrap items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl border border-emerald-800/50 bg-emerald-950/40 text-emerald-400">
               <UserRound className="h-5 w-5" />
@@ -42,7 +69,7 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
               <h3 className="text-base font-bold text-neutral-100">Local profile</h3>
               <p className="text-xs text-neutral-400">Saved on this device only. No email, password, or online account required.</p>
             </div>
-            <span className="gcc-pill gcc-pill-emerald">This device</span>
+            <Badge variant="live">This device</Badge>
           </div>
           <form
             className="flex flex-wrap items-center gap-2.5"
@@ -62,14 +89,14 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
               placeholder="Choose a local username (3–32 characters)"
               className="gcc-control min-w-[220px] flex-1"
             />
-            <button className="gcc-btn gcc-btn-primary">Save local name</button>
+            <Button type="submit" variant="primary">Save local name</Button>
           </form>
           {notice && (
             <p role="status" className={`gcc-alert ${notice.error ? 'gcc-alert-err' : 'gcc-alert-ok'}`}>
               {notice.text}
             </p>
           )}
-        </section>
+        </Card>
 
         <section className="gcc-card flex flex-col justify-between gap-4">
           <div className="space-y-3">
@@ -84,7 +111,7 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
               <span className="gcc-pill gcc-pill-slate">Optional</span>
             </div>
             <p className="text-sm leading-relaxed text-neutral-400">
-              Use an email and password only if you want online GCC communities, messaging, and friend presence. Your local game library stays offline on this device. GCC never asks for your Steam or Epic password.
+              Use an email and password only if you want online Onyx communities, messaging, and friend presence. Your local game library stays offline on this device. Onyx never asks for your Steam or Epic password.
             </p>
           </div>
           <div>
@@ -113,7 +140,7 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
             <div className="gcc-alert gcc-alert-warn">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                GCC has no verified, non-destructive boot manager integration on this system. OS handoff controls remain locked until validated safely.
+                Onyx has no verified, non-destructive boot manager integration on this system. OS handoff controls remain locked until validated safely.
               </span>
             </div>
           </div>

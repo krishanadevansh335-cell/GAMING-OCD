@@ -1,13 +1,32 @@
-export interface AudioPreferences { input: string; output: string }
+export interface AudioPreferences {
+  input: string;
+  output: string;
+  noiseSuppression: boolean;
+  sensitivityMode: 'continuous' | 'manual' | 'automatic';
+  sensitivityDb: number;
+}
+
 const key = 'gaming-ocd.audio.devices';
+const defaults: AudioPreferences = {
+  input: '', output: '', noiseSuppression: true, sensitivityMode: 'continuous', sensitivityDb: -45,
+};
 
 export function readAudioPreferences(): AudioPreferences {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
-    return { input: typeof saved.input === 'string' ? saved.input : '', output: typeof saved.output === 'string' ? saved.output : '' };
-  } catch { return { input: '', output: '' }; }
+    return {
+      input: typeof saved.input === 'string' ? saved.input : '',
+      output: typeof saved.output === 'string' ? saved.output : '',
+      noiseSuppression: typeof saved.noiseSuppression === 'boolean' ? saved.noiseSuppression : true,
+      sensitivityMode: ['continuous', 'manual', 'automatic'].includes(saved.sensitivityMode)
+        ? saved.sensitivityMode : 'continuous',
+      sensitivityDb: typeof saved.sensitivityDb === 'number' && Number.isFinite(saved.sensitivityDb)
+        ? Math.max(-60, Math.min(-20, saved.sensitivityDb)) : -45,
+    };
+  } catch { return { ...defaults }; }
 }
 
-export function saveAudioPreferences(value: AudioPreferences) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Storage may be unavailable. */ }
+export function saveAudioPreferences(value: Partial<AudioPreferences>) {
+  try { localStorage.setItem(key, JSON.stringify({ ...readAudioPreferences(), ...value })); }
+  catch { /* Storage may be unavailable. */ }
 }

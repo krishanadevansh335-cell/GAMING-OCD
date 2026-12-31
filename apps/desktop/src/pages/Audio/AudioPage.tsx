@@ -1,25 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AudioLines, Circle, Headphones, Mic, MicOff, RefreshCw, Volume2 } from 'lucide-react';
-import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
-import { useRoomStore } from '../../stores/useRoomStore';
-import { readAudioPreferences, saveAudioPreferences } from '../../services/audioPreferences';
-import { RoomPanel } from './RoomPanel';
+import { AudioLines, Circle, Disc3, Headphones, Mic, MicOff, RefreshCw, Volume2 } from 'lucide-react';
+
+import { useVoiceControllerContext } from '../../features/voice/VoiceProvider';
+import { VoiceStudio } from './VoiceStudio';
+
+import { MusicPanel } from './MusicPanel';
 import './AudioPage.css';
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 
-export const AudioPage: React.FC = () => {
+export const AudioPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
+  const [section, setSection] = useState<'voice' | 'music'>('voice');
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [input, setInput] = useState(() => readAudioPreferences().input);
-  const [output, setOutput] = useState(() => readAudioPreferences().output);
+  const { voice } = useVoiceControllerContext();
+  const { input, output } = voice.audioDevices;
+
   const [level, setLevel] = useState(0);
   const [testing, setTesting] = useState(false);
   const [startingTest, setStartingTest] = useState(false);
   const [message, setMessage] = useState('');
   const cleanup = useRef<() => void>(() => {});
   const testGeneration = useRef(0);
-  const room = useRoomStore();
-  const localUsername = useLocalProfileStore(state => state.username);
+
+
 
   async function refresh() {
     if (!navigator.mediaDevices?.enumerateDevices) {
@@ -164,7 +167,7 @@ export const AudioPage: React.FC = () => {
 
   const deviceOptions = (kind: MediaDeviceKind) =>
     devices.filter(device => device.kind === kind && device.deviceId !== 'default');
-  const participantCount = room.connected ? room.people.length + 1 : 0;
+
 
   return (
     <div className="gcc-content-page gcc-audio-page">
@@ -174,53 +177,36 @@ export const AudioPage: React.FC = () => {
           <h1>Audio &amp; voice</h1>
           <p>Set up your devices, host or join a room, and manage the live call.</p>
         </div>
-        <div className={'gcc-audio-connection' + (room.connected ? ' is-connected' : '')} role="status">
-          <Circle size={9} fill="currentColor" />
-          <span>{room.connected ? 'Room connected' : room.busy ? 'Connecting…' : 'Not in a room'}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSection('voice')}
+            className={`gcc-btn ${section === 'voice' ? 'gcc-btn-primary' : ''}`}
+          >
+            <Headphones size={14} /> Voice &amp; Devices
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('music')}
+            className={`gcc-btn ${section === 'music' ? 'gcc-btn-primary' : ''}`}
+          >
+            <Disc3 size={14} /> Music Player
+          </button>
+          <div className={'gcc-audio-connection' + (voice.status === 'connected' ? ' is-connected' : '')} role="status">
+            <Circle size={9} fill="currentColor" />
+            <span>{voice.status === 'connected' ? 'Room connected' : voice.status === 'connecting' ? 'Connecting…' : 'Not in a room'}</span>
+          </div>
         </div>
       </header>
 
-      {message && <p role="status" className="gcc-audio-message">{message}</p>}
+      {section === 'music' ? (
+        <MusicPanel />
+      ) : (
+        <>
+          {message && <p role="status" className="gcc-audio-message">{message}</p>}
 
-      <div className="gcc-audio-layout">
-        <aside className="gcc-audio-room-rail" aria-label="Current voice room">
-          <div className="gcc-audio-rail-heading">
-            <span className="gcc-audio-rail-icon"><Headphones size={18} /></span>
-            <div><strong>VOICE ROOM</strong><small>Experimental peer relay</small></div>
-          </div>
-          <div className="gcc-audio-room-state">
-            <span className={'gcc-audio-state-dot' + (room.connected ? ' is-connected' : '')} />
-            <div>
-              <strong>{room.connected ? 'Connected' : room.busy ? 'Connecting' : 'Ready to connect'}</strong>
-              <small>{room.connected ? participantCount + (participantCount === 1 ? ' person in room' : ' people in room') : 'Host a room or join with a code'}</small>
-            </div>
-          </div>
-          <div className="gcc-audio-rail-section">
-            <div className="gcc-audio-rail-label">PEOPLE HERE <span>{participantCount || '—'}</span></div>
-            {room.connected ? (
-              <div className="gcc-audio-participants">
-                <div className="gcc-audio-person">
-                  <span className="gcc-audio-avatar is-self">{(localUsername || 'P').slice(0, 1).toUpperCase()}</span>
-                  <span><strong>{localUsername || 'Player'}</strong><small>You</small></span>
-                  <span className="gcc-audio-person-status">You</span>
-                </div>
-                {room.people.map(person => (
-                  <div className="gcc-audio-person" key={person.id}>
-                    <span className="gcc-audio-avatar">{(person.name || 'P').slice(0, 1).toUpperCase()}</span>
-                    <span><strong>{person.name}</strong><small>Peer</small></span>
-                    <span className="gcc-audio-person-status">In room</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="gcc-audio-empty">Connected participants will appear here after you host or join.</p>
-            )}
-          </div>
-          <p className="gcc-audio-rail-note">The legacy room relay is separate from online GCC communication. Remote play requires a reachable relay address.</p>
-        </aside>
-
-        <RoomPanel />
-
+      <VoiceStudio onConnectAccount={onConnectAccount} />
+      <div className="gcc-audio-device-layout">
         <aside className="gcc-audio-device-panel" aria-labelledby="gcc-audio-devices-title">
           <div className="gcc-audio-panel-heading">
             <div>
@@ -236,8 +222,7 @@ export const AudioPage: React.FC = () => {
           <section className="gcc-audio-device-control">
             <label htmlFor="gcc-audio-input"><span><Mic size={15} /> Microphone</span></label>
             <select id="gcc-audio-input" value={input} disabled={testing} onChange={event => {
-              setInput(event.target.value);
-              saveAudioPreferences({ input: event.target.value, output });
+              void voice.changeAudioDevice('input', event.target.value);
             }}>
               <option value="">System default</option>
               {input && !deviceOptions('audioinput').some(device => device.deviceId === input) && <option value={input}>Saved microphone (unavailable)</option>}
@@ -260,8 +245,7 @@ export const AudioPage: React.FC = () => {
           <section className="gcc-audio-device-control">
             <label htmlFor="gcc-audio-output"><span><Volume2 size={15} /> Speakers</span></label>
             <select id="gcc-audio-output" value={output} onChange={event => {
-              setOutput(event.target.value);
-              saveAudioPreferences({ input, output: event.target.value });
+              void voice.changeAudioDevice('output', event.target.value);
             }}>
               <option value="">System default</option>
               {output && !deviceOptions('audiooutput').some(device => device.deviceId === output) && <option value={output}>Saved speaker (unavailable)</option>}
@@ -281,6 +265,8 @@ export const AudioPage: React.FC = () => {
           </div>
         </aside>
       </div>
+        </>
+      )}
     </div>
   );
 };

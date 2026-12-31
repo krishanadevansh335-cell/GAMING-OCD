@@ -6,13 +6,18 @@ import { tauriBridge } from '../../services/tauriBridge';
 import { Game, GameCollection, Platform } from '../../types/game';
 import { HeroicLauncherStatus } from '../../services/tauriBridge';
 import { describeLaunchOutcome, filterGames, sessionStatusLabel } from '../../services/libraryModel.mjs';
+import { PanelState } from '../../components/PanelState';
+import { GameCardSkeleton } from '../../components/Skeleton';
 import type { LibrarySort } from '../../services/libraryModel.mjs';
 import { CollectionManager } from './CollectionManager';
 import { Artwork } from '../../components/Artwork';
-import { gameCoverUrl } from '../../services/artwork';
+import { gameCoverUrl, rememberCustomCover } from '../../services/artwork';
 import { ensureAutomaticMetadata, refreshMetadata } from '../../services/metadataRefresh';
 import { displayFontForGame } from '../../services/adaptiveTypography';
 import { useAppearanceStore } from '../../stores/useAppearanceStore';
+import { CompatibilityPage } from '../Compatibility/CompatibilityPage';
+import { BlurFade, BorderBeam, ShimmerButton, SpotlightCard } from '../../components/motion';
+import './LibraryPage.css';
 
 const platforms: Platform[] = ['Steam', 'Epic', 'Gog', 'Heroic', 'Manual'];
 const platformLabel = (platform: Platform) => platform === 'Gog' ? 'GOG' : platform;
@@ -22,10 +27,11 @@ const isUnverifiedSteamConfigEntry = (game: Game) =>
   && game.title.startsWith('Steam App ')
   && game.launch_action.kind === 'unsupported';
 
-function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSaved, onProfile }: {
+function GameCard({ game, favorite, launching, index = 0, onFavorite, onLaunch, onCoverSaved, onProfile }: {
   game: Game;
   favorite: boolean;
   launching: boolean;
+  index?: number;
   onFavorite: () => void;
   onLaunch: () => void;
   onCoverSaved?: () => Promise<void>;
@@ -42,35 +48,61 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSave
     try {
       setCoverError('');
       await invoke('set_game_cover', { id: game.id, url: coverUrl });
+      rememberCustomCover(game.id, coverUrl.trim());
       setEditingCover(false);
       await onCoverSaved?.();
     } catch (e) { setCoverError(String(e)); }
   }
   return (
-    <article className="group overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900/80 transition hover:border-cyan-700/70">
-      <div className="relative flex aspect-[16/8] items-center justify-center overflow-hidden bg-gradient-to-br from-slate-800 via-neutral-900 to-cyan-950">
-        <Gamepad2 aria-hidden="true" className="h-12 w-12 text-cyan-300/25" />
+    <SpotlightCard
+      as="article"
+      className={`gcc-lib-card group${game.is_installed ? ' is-installed' : ' is-uninstalled'}`}
+      spotColor={game.is_installed ? 'rgba(255, 118, 134, 0.24)' : 'rgba(255, 224, 218, 0.14)'}
+      spotSize={300}
+      style={{ '--card-index': Math.min(index, 10) } as React.CSSProperties}
+    >
+      <div className="gcc-lib-card-art relative flex aspect-[16/9] items-center justify-center overflow-hidden bg-gradient-to-br from-[#3a1622] via-[#1c0c12] to-[#2e1019]">
+        <Gamepad2 aria-hidden="true" className="h-12 w-12 text-[#f3dfc5]/20" />
         {art && (
           <Artwork src={art} className="absolute inset-0 h-full w-full object-cover" />
         )}
-        <span className="absolute bottom-3 left-3 rounded-md border border-white/15 bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">
-          {game.launcher === 'Heroic' ? `Heroic · ${platformLabel(game.platform)}` : platformLabel(game.platform)}
-        </span>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-black/20" />
+        <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
+          <span className="rounded-full border border-white/20 bg-black/58 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
+            {game.launcher === 'Heroic' ? `Heroic · ${platformLabel(game.platform)}` : platformLabel(game.platform)}
+          </span>
+          {game.is_installed && (
+            <span className="gcc-lib-ready-badge">
+              <i aria-hidden="true" /> Ready
+            </span>
+          )}
+        </div>
+        {game.is_installed && !launchUnavailable && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={onLaunch}
+            className="gcc-lib-art-play"
+          >
+            <Play className="h-5 w-5 fill-current" />
+          </button>
+        )}
         <button
           aria-label={favorite ? `Remove ${game.title} from favorites` : `Add ${game.title} to favorites`}
           aria-pressed={favorite}
           onClick={onFavorite}
-          className={`absolute right-3 top-3 rounded-lg border border-white/15 bg-black/65 p-2 transition hover:text-pink-400 ${favorite ? 'text-pink-400' : 'text-neutral-300'}`}
+          className={`gcc-lib-fav absolute right-3 top-3 rounded-full border border-white/20 bg-black/55 p-2 backdrop-blur-md ${favorite ? 'is-fav text-rose-400' : 'text-neutral-200'}`}
         >
           <Heart className={`h-4 w-4 ${favorite ? 'fill-current' : ''}`} />
         </button>
       </div>
       <div className="flex items-center justify-between gap-3 p-4">
         <div className="min-w-0">
-          <h3 className="gcc-game-display truncate text-base font-bold text-white" style={{ fontFamily: displayFontForGame(game, typography) }} title={game.title}>{game.title}</h3>
-          <p className="mt-1 text-xs text-neutral-400">{game.is_installed ? 'Installed' : 'Install not detected'} · {platformLabel(game.platform)}{game.launcher === 'Heroic' ? ' via Heroic' : ''}</p>
+          <h3 className="gcc-game-display truncate text-base font-bold text-[#fff8f0]" style={{ fontFamily: displayFontForGame(game, typography) }} title={game.title}>{game.title}</h3>
+          <p className="mt-1 text-xs text-[#cbb4a6]">{game.is_installed ? 'Installed' : 'Install not detected'} · {platformLabel(game.platform)}{game.launcher === 'Heroic' ? ' via Heroic' : ''}</p>
         </div>
-        <button
+        <ShimmerButton
           onClick={onLaunch}
           disabled={launching || !tauriBridge.isDesktop || launchUnavailable}
           title={!tauriBridge.isDesktop
@@ -78,33 +110,37 @@ function GameCard({ game, favorite, launching, onFavorite, onLaunch, onCoverSave
             : !game.is_installed
               ? 'This game is not installed'
               : game.launch_action.kind === 'unsupported' ? game.launch_action.reason : undefined}
-          className="flex shrink-0 items-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-neutral-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+          className="gcc-lib-play shrink-0"
         >
           {game.is_installed && <Play className="h-4 w-4 fill-current" />}
-          {launching ? 'Opening' : game.is_installed ? 'Play' : 'Not installed'}
-        </button>
+          <span>{launching ? 'Opening' : game.is_installed ? 'Play' : 'Not installed'}</span>
+        </ShimmerButton>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 px-4 py-2.5">
-        <button type="button" onClick={onProfile} className="text-xs font-medium text-emerald-300 hover:underline">Game details</button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-2.5">
+        <button type="button" onClick={onProfile} className="text-xs font-semibold text-[#f3dfc5] transition hover:text-[#ff7888]">Game details →</button>
         {tauriBridge.isDesktop && (
-          <button type="button" onClick={() => setEditingCover(!editingCover)} className="text-xs text-neutral-400 hover:text-white hover:underline">
+          <button type="button" onClick={() => setEditingCover(!editingCover)} className="text-xs text-[#bfa79a] transition hover:text-white">
             {editingCover ? 'Close cover' : 'Edit cover'}
           </button>
         )}
       </div>
       {tauriBridge.isDesktop && editingCover && (
-        <form onSubmit={saveCover} className="space-y-2 border-t border-neutral-800/80 px-4 pb-3 pt-2.5">
+        <form onSubmit={saveCover} className="space-y-2 border-t border-white/10 px-4 pb-3 pt-2.5">
           <input aria-label="HTTPS cover image URL" type="url" required value={coverUrl} onChange={e => setCoverUrl(e.target.value)}
             placeholder="https://…" className="gcc-control text-xs" />
           <button className="gcc-btn py-1.5 text-xs">Save cover</button>
           {coverError && <p role="alert" className="gcc-alert gcc-alert-err">{coverError}</p>}
         </form>
       )}
-    </article>
+    </SpotlightCard>
   );
 }
 
 export const LibraryPage: React.FC = () => {
+  const activeTab = useGameStore(s => s.activeTab);
+  useEffect(() => {
+    if (activeTab === 'compatibility') document.getElementById('library-compatibility')?.scrollIntoView({ block: 'start' });
+  }, [activeTab]);
   const { games, sessions, isLoading, libraryError, providerErrors, loadGames, refreshGames, launchCurrentGame, setFavorite, setSelectedGame, setActiveTab } = useGameStore();
   function openProfile(game: Game) { setSelectedGame(game); setActiveTab('profiles'); }
   const [query, setQuery] = useState('');
@@ -229,18 +265,20 @@ export const LibraryPage: React.FC = () => {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-6 p-5 md:p-8">
-      <header className="gcc-library-hero relative overflow-hidden rounded-2xl border border-cyan-900/60 p-6 md:p-8">
-        <div className="pointer-events-none absolute -right-8 -top-12 text-cyan-400/10">
+    <div className="gcc-lib-page mx-auto w-full max-w-[1600px] space-y-6 p-5 md:p-8">
+      <BlurFade>
+      <BorderBeam duration={12} colorFrom="#ff4d6d" colorTo="#ffd166" opacity={0.62} className="rounded-2xl">
+      <header className="gcc-lib-hero relative overflow-hidden rounded-2xl p-6 md:p-8">
+        <div className="pointer-events-none absolute -right-8 -top-12 text-[#ff5468]/10">
           <Gamepad2 className="h-48 w-48" />
         </div>
         <div className="relative flex flex-wrap items-end justify-between gap-4">
           <div>
-          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">
+          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-[#ff8a96]">
             <Library className="h-4 w-4" /> Game center
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-white md:text-4xl">Game Launcher</h1>
-          <p className="mt-2 max-w-lg text-sm text-neutral-300">Browse and launch your installed games from Steam, Epic and Heroic in one library.</p>
+          <h1 className="text-3xl font-extrabold tracking-tight text-[#fff8f0] md:text-4xl">Game Launcher</h1>
+          <p className="mt-2 max-w-lg text-sm text-[#d6c0b2]">Browse and launch your installed games from Steam, Epic and Heroic in one library.</p>
           </div>
           <div className="flex flex-col items-start gap-1.5">
             {tauriBridge.isDesktop && <button type="button" onClick={() => void openHeroic()} disabled={!heroicStatus?.available || heroicBusy}
@@ -252,12 +290,14 @@ export const LibraryPage: React.FC = () => {
           </div>
         </div>
       </header>
+      </BorderBeam>
+      </BlurFade>
 
       {!tauriBridge.isDesktop && <p className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">Browser preview · Game discovery, import, and launch use the desktop app.</p>}
       {libraryError && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm text-red-200">Library scan failed: {libraryError}</p>}
       {providerErrors.map(error => <p key={error.provider} role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">{error.provider} scan failed: {error.message}</p>)}
       {unverifiedSteamEntries.length > 0 && <p role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">
-        Hidden {unverifiedSteamEntries.length} Steam app IDs from local settings because GCC cannot confirm their game titles or ownership.
+        Hidden {unverifiedSteamEntries.length} Steam app IDs from local settings because Onyx cannot confirm their game titles or ownership.
       </p>}
       {notice && (
         <div role="status" className={`flex items-center justify-between gap-3 rounded-lg border p-3 text-sm ${notice.error ? 'border-red-800 bg-red-950/40 text-red-200' : 'border-emerald-800 bg-emerald-950/40 text-emerald-200'}`}>
@@ -270,21 +310,21 @@ export const LibraryPage: React.FC = () => {
           <label className="relative min-w-[180px] flex-1">
             <Search className="absolute left-3 top-3 h-4 w-4 text-neutral-400" />
             <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search games" aria-label="Search games"
-              className="w-full rounded-xl border border-neutral-800 bg-neutral-900 py-2.5 pl-10 pr-3 text-sm text-white placeholder:text-neutral-500 focus:border-cyan-500 focus:outline-none" />
+              className="gcc-lib-control w-full py-2.5 pl-10 pr-3 text-sm placeholder:text-[#b89f92]" />
           </label>
           <button onClick={() => setFavoritesOnly(!favoritesOnly)} aria-pressed={favoritesOnly}
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold ${favoritesOnly ? 'border-pink-500/50 bg-pink-950/40 text-pink-300' : 'border-neutral-800 bg-neutral-900 text-neutral-300'}`}>
+            className={`gcc-lib-pill flex items-center gap-2 px-3.5 py-2.5 text-sm ${favoritesOnly ? 'is-active' : ''}`}>
             <Heart className="h-4 w-4" /> Favorites
           </button>
-          <button onClick={() => void refreshGames().then(() => { if (tauriBridge.isDesktop) void refreshMetadata().then(() => loadGames()).catch(error => setMetadataMessage(String(error))); })} disabled={isLoading} className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm font-semibold text-neutral-300 hover:text-white disabled:opacity-50">
+          <button onClick={() => void refreshGames().then(() => { if (tauriBridge.isDesktop) void refreshMetadata().then(() => loadGames()).catch(error => setMetadataMessage(String(error))); })} disabled={isLoading} className="gcc-lib-control flex items-center gap-2 px-3.5 py-2.5 text-sm font-semibold hover:text-white disabled:opacity-50">
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} /> Rescan
           </button>
           {tauriBridge.isDesktop && <button onClick={() => void retryMetadata()} disabled={metadataBusy}
-            className="rounded-xl border border-neutral-800 bg-neutral-900 px-3 py-2.5 text-sm text-neutral-300 disabled:opacity-50">
+            className="gcc-lib-control px-3.5 py-2.5 text-sm disabled:opacity-50">
             {metadataBusy ? 'Updating details…' : 'Update details'}
           </button>}
           <button onClick={() => void importGame()} disabled={importing || !tauriBridge.isDesktop} title={!tauriBridge.isDesktop ? 'Manual import is available in the desktop app' : undefined}
-            className="flex items-center gap-2 rounded-xl border border-cyan-800/70 bg-cyan-950/30 px-3 py-2.5 text-sm font-semibold text-cyan-200 hover:bg-cyan-900/40 disabled:cursor-not-allowed disabled:opacity-50">
+            className="gcc-lib-play disabled:cursor-not-allowed disabled:opacity-50">
             <FilePlus2 className="h-4 w-4" /> {importing ? 'Importing…' : 'Add game'}
           </button>
         </div>
@@ -294,18 +334,18 @@ export const LibraryPage: React.FC = () => {
           onClose={() => setManagingCollections(false)} />}
         <div className="flex flex-wrap gap-3">
           <select aria-label="Collection" value={collectionId ?? ''} onChange={e => setCollectionId(e.target.value ? Number(e.target.value) : null)}
-            className="rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-sm text-neutral-300">
+            className="gcc-lib-control p-2 text-sm">
             <option value="">All collections</option>
             {collections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           {tauriBridge.isDesktop && <button onClick={() => setManagingCollections(!managingCollections)}
-            className="rounded-lg border border-neutral-800 px-3 py-2 text-sm text-neutral-300">Manage collections</button>}
+            className="gcc-lib-control px-3 py-2 text-sm">Manage collections</button>}
           <select aria-label="Installation status" value={installation} onChange={e => setInstallation(e.target.value as typeof installation)}
-            className="rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-sm text-neutral-300">
+            className="gcc-lib-control p-2 text-sm">
             <option value="all">All installation states</option><option value="installed">Installed</option><option value="uninstalled">Not installed</option>
           </select>
           <select aria-label="Genre" value={genre} onChange={e => setGenre(e.target.value)}
-            className="rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-sm text-neutral-300">
+            className="gcc-lib-control p-2 text-sm">
             <option value="All">All genres</option>{genres.map(g => <option key={g} value={g}>{g}</option>)}
           </select>
         </div>
@@ -313,54 +353,68 @@ export const LibraryPage: React.FC = () => {
           <div className="flex flex-wrap gap-2" aria-label="Filter by store">
             {(['All', ...platforms.filter(p => games.some(game => game.platform === p || (p === 'Heroic' && game.launcher === 'Heroic')) || platform === p)] as const).map(p => (
               <button key={p} aria-pressed={platform === p} onClick={() => setPlatform(p)}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${platform === p ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300' : 'border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-white'}`}>
+                className={`gcc-lib-pill ${platform === p ? 'is-active' : ''}`}>
                 {p === 'All' ? 'All stores' : platformLabel(p)}
               </button>
             ))}
           </div>
           <select aria-label="Sort games" value={sort} onChange={event => setSort(event.target.value as LibrarySort)}
-            className="rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-xs text-neutral-300">
+            className="gcc-lib-control px-3 py-1.5 text-xs">
             <option value="az">Title A–Z</option><option value="za">Title Z–A</option>
             <option value="recent">Recently played</option><option value="playtime">Most played</option>
           </select>
         </div>
       </section>
-      {isLoading && games.length === 0 ? <p className="text-neutral-400">Scanning installed games…</p> : null}
+      {isLoading && games.length === 0 && <section role="status" aria-label="Scanning installed games">
+        <span className="sr-only">Scanning installed games…</span>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {Array.from({ length: 4 }, (_, index) => <GameCardSkeleton key={index} />)}
+        </div>
+      </section>}
       {installedVisible.length > 0 && <section aria-label="Installed games" className="space-y-4">
-        <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-          <h2 className="text-lg font-bold text-white">Installed games</h2>
-          <span className="text-sm text-neutral-400">{installedVisible.length} {installedVisible.length === 1 ? 'game' : 'games'}</span>
+        <div className="gcc-lib-section-head">
+          <div className="flex items-center gap-2.5">
+            <span className="gcc-lib-section-dot" aria-hidden="true" />
+            <h2 className="text-lg font-extrabold tracking-tight text-[#fff8f0]">Installed games</h2>
+            <span className="gcc-lib-count-pill">{installedVisible.length}</span>
+          </div>
+          <span className="text-xs font-medium text-[#cbb4a6]">Ready to launch</span>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {installedVisible.map(game => <GameCard key={game.id} game={game} favorite={game.is_favorite} onCoverSaved={loadGames} onProfile={() => openProfile(game)}
+          {installedVisible.map((game, index) => <GameCard key={game.id} index={index} game={game} favorite={game.is_favorite} onCoverSaved={loadGames} onProfile={() => openProfile(game)}
             launching={launching === game.id} onFavorite={() => void toggleFavorite(game)} onLaunch={() => void launch(game)} />)}
         </div>
       </section>}
       {notInstalledVisible.length > 0 && <section aria-label="Not installed games" className="space-y-4">
-        <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-          <h2 className="text-lg font-bold text-white">Owned, not installed</h2>
-          <span className="text-sm text-neutral-400">{notInstalledVisible.length} {notInstalledVisible.length === 1 ? 'game' : 'games'}</span>
+        <div className="gcc-lib-section-head is-muted">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-[#f3e4df]">Owned, not installed</h2>
+            <span className="gcc-lib-count-pill">{notInstalledVisible.length}</span>
+          </div>
+          <span className="text-xs text-[#bfa79a]">Install from storefront</span>
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {notInstalledVisible.map(game => <GameCard key={game.id} game={game} favorite={game.is_favorite} onCoverSaved={loadGames} onProfile={() => openProfile(game)}
+          {notInstalledVisible.map((game, index) => <GameCard key={game.id} index={index} game={game} favorite={game.is_favorite} onCoverSaved={loadGames} onProfile={() => openProfile(game)}
             launching={launching === game.id} onFavorite={() => void toggleFavorite(game)} onLaunch={() => void launch(game)} />)}
         </div>
       </section>}
       {!isLoading && visible.length === 0 && (
-        <div className="rounded-2xl border border-dashed border-neutral-700 p-8 text-center">
-          <Gamepad2 className="mx-auto mb-3 h-8 w-8 text-neutral-500" />
-          <h3 className="font-semibold text-white">{games.length ? 'No matching games' : 'No installed games found'}</h3>
-          <p className="mt-2 text-sm text-neutral-400">{games.length ? 'Try another search or store filter.' : 'Install a game with Steam, Epic or Heroic, then rescan.'}</p>
-          {games.length > 0 && <button onClick={() => { setQuery(''); setPlatform('All'); setFavoritesOnly(false); setInstallation('all'); setGenre('All'); setCollectionId(null); }} className="mt-4 text-sm font-semibold text-cyan-300">Clear filters</button>}
-        </div>
+        <PanelState icon={Gamepad2} title={games.length ? 'No matching games' : 'No games found'}
+          description={games.length ? 'Try another search or clear your filters to see the full library.' : 'Install a game with Steam, Epic or Heroic, then rescan your library.'}
+          action={games.length
+            ? <button className="gcc-btn" onClick={() => { setQuery(''); setPlatform('All'); setFavoritesOnly(false); setInstallation('all'); setGenre('All'); setCollectionId(null); }}>Clear filters</button>
+            : <button className="gcc-btn gcc-btn-primary" onClick={() => void refreshGames()}><RefreshCw size={15} /> Rescan library</button>} />
       )}
+      <div id="library-compatibility">
+        <CompatibilityPage embedded />
+      </div>
       {sessions.length > 0 && (
         <section aria-labelledby="session-history-heading" className="space-y-3">
           <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
             <h2 id="session-history-heading" className="text-lg font-bold text-white">Recent sessions</h2>
             <span className="text-xs text-neutral-500">Direct process sessions record playtime. Store handoffs are not counted as playtime.</span>
           </div>
-          <div className="divide-y divide-neutral-800 rounded-xl border border-neutral-800 bg-neutral-900/60">
+          <div className="gcc-lib-session-box divide-y divide-white/10">
             {sessions.slice(0, 8).map(session => {
               const game = games.find(item => item.id === session.game_id);
               const seconds = session.playtime_seconds;

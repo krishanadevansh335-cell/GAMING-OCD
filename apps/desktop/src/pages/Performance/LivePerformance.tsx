@@ -1,8 +1,14 @@
+import { useDialogs } from '../../components/dialogs/DialogProvider';
 import React, { useEffect, useState } from 'react';
-import { Activity, Cpu, Gauge, MemoryStick, Sparkles, Thermometer, Zap } from 'lucide-react';
-import { mediaService, MemReductStatus, Metrics, PowerProfiles, GpuSample } from '../../services/mediaService';
+import { Activity, Cpu, Gauge, MemoryStick, Thermometer, Zap } from 'lucide-react';
+import { mediaService, Metrics, PowerProfiles, GpuSample } from '../../services/mediaService';
+import { TelemetryChart } from './TelemetryChart';
+import { ActivityBadge, AnimatedNumber } from '../../components/motion/GccMotion';
+import { Card, CardContent, CardHeader } from '../../components/ui/card';
+import { SpotlightCard, BlurFade } from '../../components/motion';
 
 export const LivePerformance: React.FC = () => {
+  const dialogs = useDialogs();
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [gpus, setGpus] = useState<GpuSample[]>([]);
   const [gpuError, setGpuError] = useState('');
@@ -12,10 +18,8 @@ export const LivePerformance: React.FC = () => {
   const [changing, setChanging] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState('');
   const [trimming, setTrimming] = useState(false);
-  const [memReduct, setMemReduct] = useState<MemReductStatus | null>(null);
-  const [memReductBusy, setMemReductBusy] = useState(false);
-  const [memReductNotice, setMemReductNotice] = useState('');
-  const [confirmCleanup, setConfirmCleanup] = useState(false);
+  const [samples, setSamples] = useState<{ cpu: number; ram: number }[]>([]);
+  const [gpuSamples, setGpuSamples] = useState<number[]>([]);
 
   useEffect(() => {
     let mounted = true;
@@ -23,7 +27,11 @@ export const LivePerformance: React.FC = () => {
     async function pollGpu() {
       try {
         const samples = await mediaService.gpuMetrics();
-        if (mounted) { setGpus(samples); setGpuError(''); }
+        if (mounted) {
+          setGpus(samples); setGpuError('');
+          const load = samples[0]?.utilization_percent;
+          if (load != null) setGpuSamples(previous => [...previous.slice(-59), load]);
+        }
       } catch (error) {
         if (mounted) { setGpus([]); setGpuError(String(error)); }
       } finally {
@@ -40,7 +48,13 @@ export const LivePerformance: React.FC = () => {
     async function poll() {
       try {
         const next = await mediaService.metrics();
-        if (mounted) { setMetrics(next); setMetricError(''); }
+        if (mounted) {
+          setMetrics(next); setMetricError('');
+          const cpu = next.cpu_percent;
+          if (cpu != null && next.ram_total_mb > 0) {
+            setSamples(previous => [...previous.slice(-59), { cpu, ram: 100 * next.ram_used_mb / next.ram_total_mb }]);
+          }
+        }
       } catch (error) {
         if (mounted) setMetricError(String(error));
       } finally {
@@ -50,8 +64,6 @@ export const LivePerformance: React.FC = () => {
     void poll();
     mediaService.powerProfiles().then(next => { if (mounted) setProfiles(next); })
       .catch(error => { if (mounted) setProfileError(String(error)); });
-    mediaService.memReductStatus().then(next => { if (mounted) setMemReduct(next); })
-      .catch(() => {});
     return () => { mounted = false; clearTimeout(timer); };
   }, []);
 
@@ -69,103 +81,58 @@ export const LivePerformance: React.FC = () => {
   const ramPercent = metrics && metrics.ram_total_mb > 0 ? 100 * metrics.ram_used_mb / metrics.ram_total_mb : 0;
 
   return (
-    <section className="space-y-4">
-      <h3 className="flex items-center gap-2 text-base font-bold text-white">
-        <Activity className="h-5 w-5 text-emerald-400" /> Live system metrics
-      </h3>
+    <div className="gcc-live-bento">
+      <div className="gcc-performance-heading">
+        <h3><Activity size={17} /> System telemetry</h3>
+        <ActivityBadge active={Boolean(metrics && !metricError)}>{metricError ? 'Sampling unavailable' : metrics ? 'Live sampling' : 'Waiting for samples'}</ActivityBadge>
+      </div>
       {metricError && <p role="alert" className="gcc-alert gcc-alert-err">{metricError}</p>}
-
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="gcc-system-charts">
         {[
-          { label: 'CPU Utilization', icon: Cpu, value: metrics?.cpu_percent ?? null, detail: metrics?.cpu_percent != null ? `${metrics.cpu_percent.toFixed(1)}%` : 'Sampling…' },
-          { label: 'System Memory', icon: MemoryStick, value: metrics ? ramPercent : null, detail: metrics ? `${(metrics.ram_used_mb / 1024).toFixed(1)} / ${(metrics.ram_total_mb / 1024).toFixed(1)} GiB` : 'Waiting…' },
-        ].map(({ label, icon: Icon, value, detail }) => (
-          <div key={label} className="gcc-card space-y-3">
-            <div className="flex items-center justify-between text-xs font-semibold text-neutral-400">
-              <span className="flex items-center gap-2"><Icon className="h-4 w-4 text-emerald-400" />{label}</span>
-              <span className="font-mono text-[11px]">{value != null ? `${value.toFixed(0)}%` : '—'}</span>
-            </div>
-            <div className="font-bold text-white" style={{ fontSize: 26, fontVariantNumeric: 'tabular-nums' }}>{detail}</div>
-            <div className="h-2 overflow-hidden rounded-full bg-neutral-800/90">
-              <div className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-300" style={{ width: `${Math.min(100, Math.max(0, value ?? 0))}%` }} />
-            </div>
-          </div>
+          { label: 'CPU utilization', icon: Cpu, value: metrics?.cpu_percent ?? null, values: samples.map(s => s.cpu), detail: metrics?.cpu_percent != null ? metrics.cpu_percent.toFixed(1) + '%' : '—' },
+          { label: 'System memory', icon: MemoryStick, value: metrics ? ramPercent : null, values: samples.map(s => s.ram), detail: metrics ? (metrics.ram_used_mb / 1024).toFixed(1) + ' GiB' : '—' },
+        ].map(({ label, icon: Icon, value, values, detail }) => (
+          <SpotlightCard key={label} className="gcc-telemetry-spotlight" spotColor="rgba(255, 210, 206, 0.14)" spotSize={300}>
+            <Card className="gcc-telemetry-panel">
+              <CardHeader className="gcc-telemetry-label"><span className="gcc-metric-icon"><Icon size={18} /></span><span>{label}</span></CardHeader>
+              <CardContent className="p-0">
+                <strong className="gcc-telemetry-value">{value == null ? detail : label === 'CPU utilization' ? <AnimatedNumber value={value} suffix="%" /> : <AnimatedNumber value={value / 1024 * (metrics?.ram_total_mb ?? 0) / 100} suffix=" GiB" />}</strong>
+                <TelemetryChart values={values} label={label + ' recent samples'} />
+                <div className="gcc-chart-footer"><span>{value == null ? 'Waiting for samples' : 'Current utilization'}</span><span>{values.length ? `Peak ${Math.max(...values).toFixed(1)}%` : '—'}</span></div>
+              </CardContent>
+            </Card>
+          </SpotlightCard>
         ))}
+        <SpotlightCard className="gcc-telemetry-spotlight" spotColor="rgba(196, 178, 255, 0.14)" spotSize={300}>
+          <Card className="gcc-telemetry-panel">
+            <CardHeader className="gcc-telemetry-label"><span className="gcc-metric-icon"><Gauge size={18} /></span><span>GPU utilization</span></CardHeader>
+            <CardContent className="p-0">
+              <strong className="gcc-telemetry-value">{gpus[0]?.utilization_percent != null ? <AnimatedNumber value={gpus[0].utilization_percent} suffix="%" /> : '—'}</strong>
+              <TelemetryChart values={gpuSamples} label="GPU utilization recent samples" />
+              <div className="gcc-chart-footer"><span>{gpus[0]?.name ?? (gpuError || 'No GPU telemetry reported')}</span><span>{gpuSamples.length ? `Peak ${Math.max(...gpuSamples).toFixed(1)}%` : '—'}</span></div>
+            </CardContent>
+          </Card>
+        </SpotlightCard>
       </div>
-
-      <div className="gcc-card space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-2 text-base font-bold text-white"><Gauge size={17} className="text-emerald-400" /> GPU telemetry</h3>
-          <span className="gcc-pill">{gpus.length ? `${gpus.length} detected` : 'Read-only'}</span>
-        </div>
-        {gpus.length > 0 ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {gpus.map((gpu, index) => {
-              const vramPct = gpu.memory_used_mib != null && gpu.memory_total_mib ? (100 * gpu.memory_used_mib) / gpu.memory_total_mib : 0;
-              return (
-                <div key={`${gpu.name}-${index}`} className="gcc-card-subtle space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-bold text-white">{gpu.name}</p>
-                    <span className="gcc-pill">
-                      <Thermometer size={12} className="text-amber-300" /> {gpu.temperature_celsius ?? '—'} °C
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs text-neutral-400">
-                      <span>Core load</span><span className="font-mono text-neutral-200">{gpu.utilization_percent ?? '—'}%</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-neutral-800">
-                      <div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${Math.min(100, Math.max(0, gpu.utilization_percent ?? 0))}%` }} />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs text-neutral-400">
-                      <span>VRAM</span><span className="font-mono text-neutral-200">{gpu.memory_used_mib ?? '—'} / {gpu.memory_total_mib ?? '—'} MiB</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-neutral-800">
-                      <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${Math.min(100, Math.max(0, vramPct))}%` }} />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="text-sm text-neutral-400">{gpuError || 'No NVIDIA telemetry reported on this device.'}</p>
-        )}
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="gcc-card flex flex-col justify-between gap-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-base font-bold text-white"><Sparkles size={16} className="text-emerald-400" /> Mem Reduct</h3>
-              <span className={`gcc-pill ${memReduct?.available ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
-                {memReduct?.available ? 'Detected' : 'Not installed'}
-              </span>
-            </div>
-            <p className="text-xs leading-relaxed text-neutral-400">
-              Runs the installed Windows utility’s default system-memory cleanup. May cause temporary paging and does not guarantee higher FPS.
-            </p>
-            {memReduct?.installation && <p className="break-all font-mono text-[11px] text-neutral-500">{memReduct.installation}</p>}
-          </div>
-          <div className="space-y-2">
-            <button disabled={!memReduct?.available || memReductBusy} onClick={() => setConfirmCleanup(true)} className="gcc-btn">
-              {memReductBusy ? 'Cleaning…' : 'Run Mem Reduct'}
-            </button>
-            {memReductNotice && <p role="status" className="text-xs text-neutral-300">{memReductNotice}</p>}
-          </div>
-        </div>
-
-        <div className="gcc-card flex flex-col justify-between gap-3">
+      {gpus.length > 0 && <div className="gcc-gpu-details">
+        {gpus.map((gpu, index) => <div key={gpu.name + index} className="gcc-utility-detail">
+          <span className="gcc-telemetry-label"><Thermometer size={15} /> {gpu.name}</span>
+          <span>{gpu.temperature_celsius ?? '—'} °C</span>
+          <span>VRAM {gpu.memory_used_mib ?? '—'} / {gpu.memory_total_mib ?? '—'} MiB</span>
+        </div>)}
+      </div>}
+      <BlurFade delayMs={50} className="min-w-0">
+      <div className="gcc-bento-utilities">
+        <div className="gcc-bento-utility">
           <div className="space-y-2">
             <h3 className="flex items-center gap-2 text-base font-bold text-white"><MemoryStick size={16} className="text-emerald-400" /> App memory cleanup</h3>
             <p className="text-xs leading-relaxed text-neutral-400">
-              Releases reclaimable pages from the GAMING-OCD native process only. Does not affect running games or OS file caches.
+              Releases reclaimable pages from Onyx’s native process only. System-wide Mem Reduct cleanup requires the external utility and may request Windows approval.
             </p>
           </div>
           <div className="space-y-2">
             <button disabled={trimming} onClick={async () => {
+              if (!await dialogs.confirm('Clean Onyx memory? This releases reclaimable memory from Onyx only.')) return;
               setTrimming(true);
               try {
                 await mediaService.reduceMemory();
@@ -176,31 +143,8 @@ export const LivePerformance: React.FC = () => {
             {memoryNotice && <p role="status" className="text-xs text-neutral-300">{memoryNotice}</p>}
           </div>
         </div>
-      </div>
 
-      {confirmCleanup && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4 backdrop-blur-sm" role="presentation">
-          <div role="dialog" aria-modal="true" aria-labelledby="cleanup-title" className="gcc-card max-w-md space-y-4">
-            <h3 id="cleanup-title" className="text-lg font-bold text-white">Clean system memory?</h3>
-            <p className="text-sm text-neutral-300">Mem Reduct will run its default cleanup. This may temporarily increase disk activity and Windows may request approval separately.</p>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setConfirmCleanup(false)} className="gcc-btn">Cancel</button>
-              <button onClick={async () => {
-                setConfirmCleanup(false);
-                setMemReductBusy(true);
-                setMemReductNotice('');
-                try {
-                  await mediaService.runMemReduct();
-                  setMemReductNotice('Mem Reduct finished. Check its window for the amount cleaned.');
-                } catch (error) { setMemReductNotice(String(error)); }
-                finally { setMemReductBusy(false); }
-              }} className="gcc-btn gcc-btn-primary">Yes, clean</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="gcc-card space-y-3">
+      <div className="gcc-bento-utility space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-base font-bold text-white"><Zap className="h-4 w-4 text-emerald-400" /> System power plans</h3>
           {profiles?.active && (
@@ -235,6 +179,8 @@ export const LivePerformance: React.FC = () => {
           </p>
         )}
       </div>
-    </section>
+      </div>
+      </BlurFade>
+    </div>
   );
 };

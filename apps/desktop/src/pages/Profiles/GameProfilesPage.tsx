@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Clock, Gauge, Gamepad2, Monitor, Play, Save, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Clock, Download, Gauge, Gamepad2, Monitor, Play, Save, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useGameStore } from '../../stores/useGameStore';
 import { describeLaunchOutcome, gamePlayStats } from '../../services/libraryModel.mjs';
 import { Artwork } from '../../components/Artwork';
-import { displayFontForGame, displayFonts, type DisplayFont } from '../../services/adaptiveTypography';
+import { displayFontForGame } from '../../services/adaptiveTypography';
 import { useAppearanceStore } from '../../stores/useAppearanceStore';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import './GameProfilesPage.css';
 
 export interface GameProfile {
   power_preset_id: string | null;
@@ -24,9 +27,7 @@ interface Benchmark {
   metrics: { average_fps: number | null; low_1_percent: number | null; stutter_count: number };
 }
 
-const fmt = (n: number | null) => n == null ? '—' : n.toFixed(1);
-
-export function GameProfilesPage() {
+export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
   const games = useGameStore(s => s.games);
   const selected = useGameStore(s => s.selectedGame);
   const select = useGameStore(s => s.setSelectedGame);
@@ -42,8 +43,8 @@ export function GameProfilesPage() {
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [hudOpen, setHudOpen] = useState(false);
+  const [gameFilter, setGameFilter] = useState<'all' | 'installed' | 'not-installed'>('all');
   const typography = useAppearanceStore(s => s.typography);
-  const setGameFont = useAppearanceStore(s => s.setGameFont);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -115,16 +116,17 @@ export function GameProfilesPage() {
   const seconds = playStats?.seconds ?? 0;
   const reports = benchmarks.filter(b => b.game_id === selected?.id);
   const direct = selected?.launch_action.kind === 'executable';
+  const filteredGames = games.filter(g => gameFilter === 'all' || (gameFilter === 'installed' ? g.is_installed : !g.is_installed));
 
   return (
-    <div className="gcc-content-page">
-      <header className="gcc-page-header">
+    <div className="gcc-content-page gcc-profiles-page">
+      {!embedded && <header className="gcc-page-header">
         <h2>Game Profiles</h2>
         <p>Inspect playtime, benchmark history, metadata, and per-game launch, HUD, and recording preferences.</p>
-      </header>
+      </header>}
 
-      <div className="gcc-card flex flex-wrap items-center justify-between gap-3 p-4">
-        <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-xs font-semibold text-neutral-400">
+      <div className="gcc-profile-picker">
+        <label className="gcc-profile-select">
           Selected game
           <select
             aria-label="Select game profile"
@@ -133,14 +135,23 @@ export function GameProfilesPage() {
             onChange={e => select(games.find(g => g.id === e.target.value) ?? null)}
           >
             {!games.length && <option value="">No games in library</option>}
-            {games.map(g => <option key={g.id} value={g.id}>{g.title} · {g.platform}</option>)}
+            {selected && !filteredGames.some(g => g.id === selected.id) && <option value={selected.id}>{selected.title} · {selected.platform}</option>}
+            {filteredGames.map(g => <option key={g.id} value={g.id}>{g.title} · {g.platform}</option>)}
+          </select>
+        </label>
+        <label className="gcc-profile-select gcc-profile-filter">
+          Library filter
+          <select className="gcc-control" value={gameFilter} onChange={e => setGameFilter(e.target.value as typeof gameFilter)}>
+            <option value="all">All games</option>
+            <option value="installed">Installed</option>
+            <option value="not-installed">Not installed</option>
           </select>
         </label>
         {selected && (
           <div className="flex flex-wrap gap-2 self-end">
-            <button className="gcc-btn gcc-btn-primary" disabled={busy || !selected.is_installed || !isTauri()} onClick={() => void play()}>
+            <Button variant="primary" disabled={busy || !selected.is_installed || !isTauri()} onClick={() => void play()}>
               <Play size={15} /> Launch game
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -149,15 +160,12 @@ export function GameProfilesPage() {
       {message && <p role="status" className={`gcc-alert ${message.error ? 'gcc-alert-err' : 'gcc-alert-ok'}`}>{message.text}</p>}
 
       {!selected && (
-        <div className="gcc-empty">
-          <Gamepad2 size={30} className="text-neutral-500" />
-          <h4>{games.length ? 'Select a game to inspect its profile' : 'No games in your library yet'}</h4>
-          <p>{games.length ? 'Choose a game above or click Game details from the Game Launcher.' : 'Scan or import a game in the Game Launcher first.'}</p>
-        </div>
+        <PanelState icon={Gamepad2} title={games.length ? 'Select a game to inspect its profile' : 'No games in your library yet'}
+          description={games.length ? 'Choose a game above or open its details from the Game Launcher.' : 'Scan or import a game in the Game Launcher first.'} />
       )}
 
       {selected && (
-        <section className="gcc-card overflow-hidden p-0">
+        <section className="gcc-card gcc-profile-summary overflow-hidden p-0">
           {selected.metadata?.background_art?.startsWith('https://') && (
             <div className="relative h-48 w-full overflow-hidden border-b border-neutral-800">
               <Artwork
@@ -168,7 +176,7 @@ export function GameProfilesPage() {
               <div className="absolute inset-0 bg-gradient-to-t from-[#101512] via-[#10151266] to-transparent" />
             </div>
           )}
-          <div className="space-y-4 p-5">
+          <div className="gcc-profile-summary-body">
             <div className="flex flex-wrap items-center gap-3">
               {selected.metadata?.icon_art?.startsWith('https://') ? (
                 <Artwork src={selected.metadata.icon_art} alt="" className="h-12 w-12 rounded-xl border border-neutral-800 object-cover" />
@@ -178,18 +186,18 @@ export function GameProfilesPage() {
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <h3 className="gcc-game-display truncate text-xl font-bold text-white" style={{ fontFamily: displayFontForGame(selected, typography) }}>{selected.title}</h3>
+                <h3 className="gcc-game-display gcc-profile-title" style={{ fontFamily: displayFontForGame(selected, typography) }}>{selected.title}</h3>
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  <span className={`gcc-pill ${selected.is_installed ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
+                  <Badge variant={selected.is_installed ? 'live' : 'outline'}>
                     {selected.is_installed ? 'Installed' : 'Not installed'}
-                  </span>
-                  <span className="gcc-pill">{selected.platform}</span>
+                  </Badge>
+                  <Badge>{selected.platform}</Badge>
                   {selected.metadata?.release_date && <span className="gcc-pill">Released {selected.metadata.release_date}</span>}
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="gcc-profile-stats">
               <div className="gcc-metric-tile">
                 <span className="gcc-metric-label"><Clock size={14} className="text-emerald-400" /> Verified playtime</span>
                 <strong className="gcc-metric-value">{Math.floor(seconds / 3600)}h {Math.floor((seconds % 3600) / 60)}m</strong>
@@ -207,8 +215,9 @@ export function GameProfilesPage() {
             {selected.metadata?.description ? (
               <p className="max-w-3xl text-sm leading-relaxed text-neutral-300">{selected.metadata.description}</p>
             ) : (
-              <p className="text-xs text-neutral-500">Additional store metadata is unavailable. Use Update details in the Game Launcher to retry.</p>
+              <p className="text-xs text-neutral-400">Store details unavailable. Retry with Update details in Game Launcher.</p>
             )}
+            <p className="gcc-profile-download-note"><Download size={14} /> {selected.platform === 'Manual' ? 'Managed locally' : `Updates managed in ${selected.launcher === 'Heroic' ? 'Heroic' : selected.platform}`}</p>
 
             {(selected.metadata?.genres?.length || selected.metadata?.developer || selected.metadata?.publisher || selected.metadata?.source) && (
               <div className="flex flex-wrap gap-2 border-t border-neutral-800/80 pt-3">
@@ -224,15 +233,6 @@ export function GameProfilesPage() {
 
       {selected && profile && (
         <>
-          <section className="gcc-card space-y-2">
-            <label className="block space-y-1 text-sm text-neutral-300" htmlFor="game-display-font">
-              Game title font
-              <select id="game-display-font" className="gcc-control" disabled={!typography.enabled} value={typography.overrides[selected.id] ?? 'auto'} onChange={event => setGameFont(selected.id, event.target.value as DisplayFont)}>
-                {displayFonts.map(font => <option key={font.id} value={font.id}>{font.label}</option>)}
-              </select>
-            </label>
-            <p className="text-xs text-neutral-400">Saved on this device. Install Crazy Killer locally to use it for Soulslike titles. Permanent Marker is the bundled fallback.</p>
-          </section>
           <section className="gcc-card space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800/80 pb-3">
               <div className="flex items-center gap-2">
@@ -243,7 +243,7 @@ export function GameProfilesPage() {
             </div>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="gcc-card-subtle space-y-3">
+              <div className="gcc-profile-setting-group space-y-3">
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Power &amp; launch</h4>
                 <label className="block space-y-1 text-xs font-medium text-neutral-300">
                   Power preset
@@ -277,7 +277,7 @@ export function GameProfilesPage() {
                 </label>
               </div>
 
-              <div className="gcc-card-subtle space-y-3">
+              <div className="gcc-profile-setting-group space-y-3">
                 <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-400">
                   <Monitor size={13} /> Overlay &amp; recording
                 </h4>
@@ -323,45 +323,9 @@ export function GameProfilesPage() {
             </div>
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-2">
-            <section className="gcc-card space-y-3">
-              <h3 className="flex items-center gap-2 text-base font-bold text-white"><Clock size={16} className="text-emerald-400" /> Playtime history</h3>
-              {!history.length ? (
-                <div className="gcc-empty py-6">
-                  <p>No verified completed sessions yet.</p>
-                </div>
-              ) : (
-                <div>
-                  {history.slice(0, 10).map(s => (
-                    <div key={s.id} className="gcc-kv-row text-xs">
-                      <span>{s.started_at}</span>
-                      <strong>{Math.floor(s.playtime_seconds / 60)}m {s.playtime_seconds % 60}s</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className="gcc-card space-y-3">
-              <h3 className="flex items-center gap-2 text-base font-bold text-white"><Gauge size={16} className="text-emerald-400" /> FPS benchmarks</h3>
-              {!reports.length ? (
-                <div className="gcc-empty py-6">
-                  <p>No saved benchmarks yet. Capture a session on the Performance page.</p>
-                </div>
-              ) : (
-                <div>
-                  {reports.slice(0, 10).map(b => (
-                    <div key={b.session_id} className="gcc-kv-row text-xs">
-                      <span>{b.created_at}</span>
-                      <strong>{fmt(b.metrics.average_fps)} avg · {fmt(b.metrics.low_1_percent)} 1% low · {b.metrics.stutter_count} stutters</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
         </>
       )}
     </div>
   );
 }
+import { PanelState } from '../../components/PanelState';

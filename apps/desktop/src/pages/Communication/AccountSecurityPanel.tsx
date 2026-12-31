@@ -29,7 +29,7 @@ export function AccountSecurityPanel() {
     <label className="flex items-center gap-2 text-xs text-neutral-300">
       <input type="checkbox" checked={presence ?? false} disabled={busy || presence === null}
         onChange={e => void change(() => communicationService.api('POST', '/v1/privacy', {share_presence:e.target.checked}))}/>
-      Share online status with GCC friends
+      Share online status with Onyx friends
     </label>
     <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Active sessions</h4>
     <div className="space-y-2">

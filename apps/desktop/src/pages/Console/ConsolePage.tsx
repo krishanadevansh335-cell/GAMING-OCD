@@ -98,7 +98,7 @@ export function ConsolePage({ onExit, notice }: { onExit: () => void; notice: st
     </div>
     <div className="gcc-console-content">
       <header className="gcc-console-header">
-        <span className="gcc-console-brand"><Gamepad2 size={25} /> GAMING-OCD <small>Console</small></span>
+        <span className="gcc-console-brand"><Gamepad2 size={25} /> ONYX LUNCHER <small>Console</small></span>
         <button data-console-nav className="gcc-console-quiet" onClick={onExit}><ArrowLeft size={17} /> Desktop Mode</button>
       </header>
       <main className="gcc-console-main">
@@ -126,7 +126,7 @@ export function ConsolePage({ onExit, notice }: { onExit: () => void; notice: st
                   setSelectedId(game.id);
                   root.current?.querySelector<HTMLButtonElement>('.gcc-console-primary')?.focus();
                 }}>
-                <span className="gcc-console-card-art">{cover ? <Artwork src={cover} /> : <Gamepad2 size={30} />}</span>
+                <span className="gcc-console-card-art"><Gamepad2 size={30} aria-hidden="true" />{cover && <Artwork src={cover} />}</span>
                 <span className="gcc-console-card-title">{game.title}</span>
                 <span className="gcc-console-card-platform">{game.platform}</span>
               </button>;

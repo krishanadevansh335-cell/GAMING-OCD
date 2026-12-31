@@ -132,7 +132,7 @@ export function PerformanceHud() {
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <strong>GCC · Overlay</strong>
+        <strong>Onyx · Overlay</strong>
         <span className="text-[0.75em] opacity-70">{interactive ? 'Interactive' : 'Click-through'}</span>
       </div>
       <div className="hud-grid">

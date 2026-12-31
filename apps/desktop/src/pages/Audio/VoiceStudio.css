@@ -1,0 +1,366 @@
+.vs-studio {
+  container-type: inline-size;
+  --vs-accent: var(--gcc-bright, #ff656d);
+  --vs-text: var(--gcc-text, #fff4f2);
+  --vs-muted: var(--gcc-muted, #c1a3a8);
+  --vs-line: rgba(255, 222, 222, .17);
+  color: var(--vs-text);
+  min-width: 0;
+}
+.vs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.vs-card {
+  min-width: 0;
+  padding: clamp(16px, 1.5vw, 24px);
+  border: 1px solid var(--vs-line);
+  border-radius: 20px;
+  background: linear-gradient(145deg, rgba(255, 225, 225, .09), rgba(52, 15, 26, .25));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 8px 24px rgba(12, 2, 7, .14);
+  animation: vs-enter .32s ease both;
+}
+.vs-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 320px;
+  background: radial-gradient(ellipse at 0 0, rgba(255, 83, 97, .15), transparent 55%),
+    linear-gradient(145deg, rgba(255, 225, 225, .08), rgba(52, 15, 26, .25));
+}
+.vs-side, .vs-settings, .vs-manager, .vs-manager form { display: flex; flex-direction: column; gap: 14px; }
+.vs-card-head, .vs-heading, .vs-room-picker, .vs-controls, .vs-check {
+  display: flex; align-items: center; gap: 10px;
+}
+.vs-card-head { justify-content: space-between; flex-wrap: wrap; }
+.vs-heading { min-width: 0; gap: 12px; }
+.vs-heading h2, .vs-heading p { margin: 0; }
+.vs-heading h2 { font-size: 19px; font-weight: 720; letter-spacing: -.035em; }
+.vs-heading p, .vs-muted, .vs-empty p { font-size: 12px; color: var(--vs-muted); line-height: 1.5; }
+.vs-icon {
+  display: grid; place-items: center; flex: 0 0 40px; height: 40px;
+  border: 1px solid rgba(255, 112, 119, .28); border-radius: 13px;
+  color: var(--vs-accent); background: rgba(255, 79, 94, .12);
+}
+.vs-status {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px;
+  border: 1px solid var(--vs-line); border-radius: 100px;
+  color: var(--vs-muted); font-size: 11px; text-transform: capitalize;
+}
+.vs-status i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.vs-status.is-live { color: #76e4a6; border-color: rgba(118, 228, 166, .3); }
+.vs-status.is-live i { animation: vs-live 1.8s ease-in-out infinite; }
+.vs-room-picker label { flex: 1; min-width: 0; }
+.vs-card label:not(.vs-check), .vs-manager form label {
+  display: flex; flex-direction: column; gap: 6px; color: var(--vs-muted); font-size: 12px;
+}
+.vs-card select, .vs-card input:not([type=checkbox]):not([type=range]):not([type=file]) {
+  width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--vs-line);
+  border-radius: 10px; background: #26151d; color: var(--vs-text); font: inherit;
+}
+.vs-card button, .vs-card summary { cursor: pointer; }
+.vs-card button:disabled { opacity: .48; cursor: not-allowed; }
+.vs-card :is(button, select, input, summary):focus-visible { outline: 2px solid var(--vs-accent); outline-offset: 3px; }
+.vs-primary, .vs-secondary, .vs-icon-button, .vs-controls > button, .vs-controls .voice-soundboard-anchor > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 1px solid var(--vs-line); border-radius: 11px; padding: 10px 14px;
+  font-size: 13px; font-weight: 650; transition: background .16s, border-color .16s, transform .16s;
+}
+.vs-primary { align-self: flex-start; color: #240b13; border-color: transparent; background: linear-gradient(110deg, #ff8584, #f64c63); }
+.vs-secondary, .vs-icon-button, .vs-controls button { color: var(--vs-text); background: rgba(255, 224, 224, .07); }
+.vs-icon-button { padding: 9px; align-self: flex-end; }
+.vs-card button:not(:disabled):hover { border-color: var(--vs-accent); }
+.vs-primary:not(:disabled):active, .vs-controls button:not(:disabled):active { transform: translateY(1px); }
+.vs-empty {
+  display: flex; flex: 1; min-height: 120px; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; text-align: center; border: 1px dashed var(--vs-line); border-radius: 15px; padding: 18px;
+  background: rgba(12, 6, 12, .16);
+}
+.vs-empty > svg { color: var(--vs-accent); }
+.vs-empty p, .vs-muted { margin: 0; overflow-wrap: anywhere; }
+.vs-skeleton, .vs-participants {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 10px;
+}
+.vs-skeleton span {
+  min-height: 120px; border-radius: 14px; border: 1px solid var(--vs-line);
+  background: linear-gradient(100deg, rgba(255,255,255,.04) 25%, rgba(255,180,185,.15) 45%, rgba(255,255,255,.04) 65%);
+  background-size: 220% 100%; animation: vs-shimmer 1.6s linear infinite;
+}
+.vs-controls { flex-wrap: wrap; border-top: 1px solid var(--vs-line); padding-top: 14px; }
+.vs-controls button[aria-pressed=true] { border-color: var(--vs-accent); background: rgba(255, 79, 94, .18); }
+.vs-controls .vs-leave { color: #ff9da3; }
+.vs-participants .voice-participant-tile {
+  position: relative; display: grid; place-items: center; min-height: 135px; aspect-ratio: 16 / 10;
+  overflow: hidden; border: 1px solid var(--vs-line); border-radius: 15px; background: rgba(24, 9, 19, .5);
+}
+.vs-participants .voice-participant-tile.is-speaking { border-color: #77e4a8; box-shadow: 0 0 0 2px rgba(119, 228, 168, .18); }
+.vs-participants video { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+.voice-camera-mirrored { transform: scaleX(-1); }
+.vs-participants .voice-participant-avatar {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
+  background: rgba(255, 95, 109, .22); color: var(--vs-text); font-weight: 750; font-size: 20px;
+}
+.voice-participant-label, .voice-share-caption {
+  position: absolute; bottom: 8px; left: 8px; display: flex; align-items: center; gap: 5px;
+  border-radius: 7px; padding: 4px 7px; background: rgba(15, 8, 13, .75); font-size: 11px;
+}
+.voice-tile-menu { position: absolute; right: 7px; top: 7px; z-index: 2; }
+.voice-tile-menu summary { list-style: none; border-radius: 6px; background: #291720; padding: 2px 8px; }
+.voice-tile-menu > div { position: absolute; right: 0; width: 170px; padding: 9px; background: #291720; border: 1px solid var(--vs-line); border-radius: 9px; }
+.voice-tile-sound-emoji { position: absolute; top: 8px; left: 8px; }
+.voice-share-card { min-width: 0; }
+.voice-share-tile { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--vs-line); border-radius: 14px; background: #20111b; }
+.voice-share-tile video { width: 100%; height: 100%; object-fit: contain; }
+.voice-share-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; color: var(--vs-muted); }
+.voice-share-live { position: absolute; top: 7px; right: 7px; font-size: 10px; background: #bc354c; padding: 3px 6px; border-radius: 5px; }
+.voice-share-caption { flex-direction: column; align-items: flex-start; }
+.vs-participants:has(.voice-focus-main) { grid-template-columns: 1fr; }
+.vs-notice { margin: 0; color: #f5b5ac; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.vs-squad-list { display: flex; flex-direction: column; gap: 6px; }
+.vs-squad-list > div { display: flex; align-items: center; gap: 8px; padding: 9px; background: rgba(12,6,12,.19); border-radius: 9px; font-size: 13px; }
+.vs-squad-list svg { color: var(--vs-accent); }
+.vs-squad-list small { margin-left: auto; color: var(--vs-muted); }
+.vs-manager summary { display: flex; align-items: center; gap: 6px; color: var(--vs-accent); font-size: 13px; }
+.vs-manager form { margin-top: 12px; gap: 10px; }
+.vs-check { font-size: 13px; color: var(--vs-text); }
+.vs-check input, .vs-card input[type=checkbox] { accent-color: var(--vs-accent); }
+.vs-settings kbd { border: 1px solid var(--vs-line); border-radius: 6px; padding: 4px 7px; }
+.vs-settings .voice-mic-meter { color: var(--vs-accent); }
+.vs-controls .voice-soundboard-anchor { position: relative; }
+.voice-soundboard-panel, .window-share-picker {
+  color: var(--gcc-text, #fff4f2); background: #29151f; border: 1px solid rgba(255,222,222,.24);
+  border-radius: 16px; padding: 16px; box-shadow: 0 16px 48px #10060ba0;
+}
+.voice-soundboard-panel { position: absolute; z-index: 20; bottom: calc(100% + 9px); left: 0; width: min(350px, 70vw); max-height: 55vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.voice-soundboard-panel header, .soundboard-pages, .soundboard-filters, .soundboard-preferences { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; }
+.voice-soundboard-panel button { padding: 6px 9px; border-radius: 7px; background: rgba(255,255,255,.08); font-size: 12px; }
+.voice-soundboard-panel button[aria-pressed=true] { background: rgba(255, 79, 94, .23); }
+.soundboard-library { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto; }
+.soundboard-item, .soundboard-item-actions { display: flex; align-items: center; gap: 6px; }
+.soundboard-item { justify-content: space-between; }
+.soundboard-play { flex: 1; text-align: left; }
+.soundboard-play span { margin-right: 6px; }
+.soundboard-edit, .soundboard-uploads, .soundboard-uploads > div { display: flex; flex-direction: column; gap: 6px; }
+.window-share-picker { margin: auto; max-width: min(520px, 90vw); }
+.window-share-picker::backdrop { background: rgba(10, 4, 8, .65); }
+.window-share-picker label, .window-share-picker footer { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.window-share-picker button { padding: 8px 12px; border: 1px solid var(--gcc-border); border-radius: 9px; }
+.gcc-audio-device-layout { min-width: 0; }
+.gcc-audio-device-layout .gcc-audio-device-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 18px; }
+.gcc-audio-device-layout .gcc-audio-panel-heading, .gcc-audio-device-layout .gcc-audio-enable, .gcc-audio-device-layout .gcc-audio-processing-note { grid-column: 1 / -1; }
+.vs-spin { animation: vs-spin 1s linear infinite; }
+@keyframes vs-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes vs-shimmer { to { background-position: -220% 0; } }
+@keyframes vs-live { 50% { box-shadow: 0 0 0 4px rgba(118,228,166,.15); } }
+@keyframes vs-spin { to { transform: rotate(360deg); } }
+@media (max-width: 850px) {
+  .vs-grid { grid-template-columns: minmax(0, 1fr); }
+  .gcc-audio-device-layout .gcc-audio-device-panel { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vs-studio *, .vs-studio *::before, .vs-studio *::after { animation: none !important; transition: none !important; }
+}
+
+/* Voice levels and participant controls stay within the studio's visual system. */
+.vs-settings .voice-mic-meter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+.voice-mic-meter span {
+  flex: 1;
+  max-width: 13px;
+  height: 15px;
+  border-radius: 4px;
+  background: rgba(255, 220, 225, .12);
+  transition: background .12s ease, box-shadow .12s ease;
+}
+.voice-mic-meter span[data-lit=true] { background: #ff7780; }
+.voice-mic-meter span[data-lit=true][data-speaking=true] {
+  background: #76e4a6;
+  box-shadow: 0 0 8px rgba(118, 228, 166, .3);
+}
+.vs-participants .voice-participant-tile { overflow: visible; }
+.vs-participants .voice-participant-tile video { border-radius: 14px; }
+.voice-tile-menu[open] { z-index: 12; }
+.voice-tile-menu > div, .listener-audio-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.voice-tile-menu button, .listener-audio-controls button {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 220, 225, .09);
+  font-size: 12px;
+}
+.listener-audio-controls label span { display: flex; justify-content: space-between; gap: 8px; }
+.listener-audio-controls input { width: 100%; accent-color: var(--vs-accent); }
+@container (max-width: 760px) {
+  .vs-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+
+/* =====================================================================
+ * Audio Studio Liquid Glass Bento Upgrade + Presence Retry UI
+ * ===================================================================== */
+.vs-stage-beam {
+  border-radius: 24px;
+  min-width: 0;
+}
+
+.vs-card {
+  border-radius: 22px !important;
+  border: 1px solid rgba(255, 238, 232, 0.22) !important;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(255, 93, 115, 0.11), transparent 60%),
+    linear-gradient(150deg, rgba(255, 236, 230, 0.08), rgba(66, 18, 34, 0.16) 58%, rgba(255, 212, 206, 0.04)) !important;
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 14px 34px rgba(10, 3, 8, 0.26) !important;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.vs-card:hover {
+  border-color: rgba(255, 194, 202, 0.36) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 18px 40px rgba(10, 3, 8, 0.34) !important;
+}
+
+.vs-icon.is-violet {
+  border-color: rgba(167, 139, 250, 0.38);
+  background: rgba(139, 92, 246, 0.18);
+  color: #c4b5fd;
+  box-shadow: 0 0 18px rgba(139, 92, 246, 0.24);
+}
+
+.vs-icon.is-gold {
+  border-color: rgba(255, 209, 102, 0.38);
+  background: rgba(255, 209, 102, 0.15);
+  color: #ffd166;
+  box-shadow: 0 0 18px rgba(255, 209, 102, 0.2);
+}
+
+.vs-icon.is-cyan {
+  border-color: rgba(76, 201, 240, 0.38);
+  background: rgba(76, 201, 240, 0.15);
+  color: #7dd3fc;
+  box-shadow: 0 0 18px rgba(76, 201, 240, 0.2);
+}
+
+.vs-head-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vs-status.is-retrying {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.42);
+  background: rgba(255, 209, 102, 0.12);
+}
+
+.vs-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 130, 148, 0.32);
+  background: rgba(120, 22, 42, 0.28);
+}
+
+.vs-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 209, 102, 0.42);
+  background: rgba(255, 209, 102, 0.16);
+  color: #fff6de;
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: transform 160ms ease, background 160ms ease;
+}
+
+.vs-retry-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: rgba(255, 209, 102, 0.28);
+}
+
+.vs-primary {
+  border-radius: 999px !important;
+  color: #fff8f4 !important;
+  background: linear-gradient(135deg, #ff5d73, #c92042) !important;
+  border: 1px solid rgba(255, 204, 212, 0.42) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 8px 24px rgba(201, 32, 66, 0.38) !important;
+}
+
+.vs-primary:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.46), 0 12px 30px rgba(255, 77, 109, 0.5) !important;
+}
+
+.gcc-audio-device-layout .gcc-audio-device-panel {
+  border-radius: 22px !important;
+  border: 1px solid rgba(255, 238, 232, 0.22) !important;
+  background: linear-gradient(150deg, rgba(255, 236, 230, 0.08), rgba(66, 18, 34, 0.16) 58%, rgba(255, 212, 206, 0.04)) !important;
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 14px 34px rgba(10, 3, 8, 0.24) !important;
+}
+
+[data-theme="emerald"] .vs-card,
+[data-theme="emerald"] .gcc-audio-device-layout .gcc-audio-device-panel {
+  border-color: rgba(167, 243, 208, 0.24) !important;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(52, 211, 153, 0.12), transparent 60%),
+    linear-gradient(150deg, rgba(209, 250, 229, 0.09), rgba(12, 37, 26, 0.26) 58%, rgba(16, 185, 129, 0.05)) !important;
+}
+
+[data-theme="emerald"] .vs-primary {
+  background: linear-gradient(135deg, #00d68f, #059669) !important;
+  color: #03150e !important;
+  border-color: rgba(167, 243, 208, 0.44) !important;
+}
+
+
+/* Warm Frosted Beige polarity on Squads, Voice Settings & Video cards;
+   keep Voice Lounge stage dark for camera feeds & speaking indicators. */
+.vs-card:not(.vs-stage) {
+  border-radius: 28px !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  background: var(--ph-capsule-bg) !important;
+  color: var(--ph-ink) !important;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.72), 0 16px 36px rgba(14, 3, 8, 0.24) !important;
+}
+
+.vs-card:not(.vs-stage) :is(h2, h3, strong, label, .vs-check) {
+  color: var(--ph-ink) !important;
+}
+
+.vs-card:not(.vs-stage) :is(p, small, .vs-muted) {
+  color: var(--ph-ink-soft) !important;
+}
+
+.vs-card:not(.vs-stage) :is(select, input:not([type=checkbox]):not([type=range]):not([type=file])) {
+  background: rgba(255, 250, 244, 0.82) !important;
+  border-color: var(--ph-ink-line) !important;
+  color: var(--ph-ink) !important;
+}
+
+.vs-card:not(.vs-stage) .vs-squad-list > div {
+  background: rgba(255, 250, 244, 0.56) !important;
+  color: var(--ph-ink) !important;
+}
+
+.vs-card.vs-stage {
+  background: var(--ph-dark-frame) !important;
+  border-color: var(--ph-dark-border) !important;
+}

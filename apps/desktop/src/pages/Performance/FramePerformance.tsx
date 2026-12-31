@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, BarChart3, Gauge, RefreshCw } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useGameStore } from '../../stores/useGameStore';
 import { previousGameBenchmark } from '../../services/performanceReports.mjs';
+import { PanelState } from '../../components/PanelState';
+import { TelemetryChart } from './TelemetryChart';
+import { AnimatedNumber } from '../../components/motion/GccMotion';
+import { BorderBeam, ShimmerButton, SpotlightCard, BlurFade } from '../../components/motion';
 
 interface CaptureEngineStatus {
   available: boolean;
@@ -58,15 +62,16 @@ function FrametimeGraph({ values }: { values: number[] }) {
 
   return (
     <div className="gcc-card-subtle">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400">
-        <span className="flex items-center gap-1.5 font-medium text-neutral-300">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-300">
+        <span className="flex items-center gap-1.5 font-medium text-neutral-100">
           <Activity size={13} className="text-emerald-400" /> Presented frametime (last {values.length} frames)
         </span>
-        <span className="font-mono text-[11px]">Max {maxMs.toFixed(1)} ms · 60 FPS guide 16.7 ms</span>
+        <span className="font-mono text-[11px] text-neutral-400">Max {maxMs.toFixed(1)} ms · 60 FPS guide 16.7 ms</span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-24 w-full" role="img" aria-label="Frametime graph">
-        <line x1="0" y1={line16} x2={width} y2={line16} stroke="#36453d" strokeDasharray="4 4" strokeWidth="1" />
-        <polyline fill="none" stroke="#25c47a" strokeWidth="1.75" points={points} />
+      <svg viewBox={`0 0 ${width} ${height}`} className="gcc-frametime-svg" role="img" aria-label="Frametime graph">
+        <line x1="0" y1={line16} x2={width} y2={line16} stroke="rgba(255,255,255,0.22)" strokeDasharray="4 4" strokeWidth="1" />
+        <polygon fill="var(--chart-color)" fillOpacity="0.14" points={`0,${height} ${points} ${width},${height}`} />
+        <polyline fill="none" stroke="var(--chart-color)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" points={points} />
       </svg>
     </div>
   );
@@ -152,9 +157,13 @@ export function FramePerformance() {
 
   const sortedHistory = [...history].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const filteredHistory = sortedHistory.filter(item => !gameFilter || item.game_id === gameFilter);
+  const fpsSamples = useMemo(() => (stats?.recent_frametimes_ms ?? [])
+    .filter(ms => Number.isFinite(ms) && ms > 0).map(ms => 1000 / ms), [stats]);
+  const fpsCeiling = Math.max(60, ...fpsSamples);
 
   return (
-    <section className="gcc-card space-y-4">
+    <BlurFade delayMs={80} className="min-w-0">
+      <section className="gcc-card gcc-frame-panel space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-base font-bold text-white">
@@ -198,9 +207,9 @@ export function FramePerformance() {
               <option value="">Select process</option>
               {targets.map(([id, name]) => <option key={id} value={id}>{name} (PID {id})</option>)}
             </select>
-            <button disabled={!target} onClick={() => void attach()} className="gcc-btn gcc-btn-primary py-1.5 text-xs">
+            <ShimmerButton disabled={!target} onClick={() => void attach()} className="gcc-btn gcc-btn-primary py-1.5 text-xs">
               Start capture
-            </button>
+            </ShimmerButton>
           </div>
           <p className="text-[11px] text-neutral-500">Manual captures show live metrics without saving a game benchmark.</p>
         </div>
@@ -221,22 +230,70 @@ export function FramePerformance() {
               : stats.stream_rows > 0
                 ? `PresentMon received ${stats.stream_rows} rows from other processes and none from the selected game.`
                 : 'Waiting for PresentMon frame events…'
-            : 'No live frame data yet. Launch a game through GCC or attach to a running process above.'}
+            : 'No live frame data yet. Launch a game through Onyx or attach to a running process above.'}
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">Presented FPS</span><strong className="gcc-metric-value text-emerald-300">{format(stats?.fps)}</strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">Displayed FPS</span><strong className="gcc-metric-value">{format(stats?.displayed_fps)}</strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">Frame time</span><strong className="gcc-metric-value">{format(stats?.frametime_ms)}<span className="ml-1 text-xs font-normal text-neutral-400">ms</span></strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">Average FPS</span><strong className="gcc-metric-value">{format(stats?.average_fps)}</strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">1% low</span><strong className="gcc-metric-value">{format(stats?.low_1_percent)}</strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">0.1% low</span><strong className="gcc-metric-value">{format(stats?.low_0_1_percent)}</strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">Stutters</span><strong className="gcc-metric-value">{stats?.samples ? stats.stutter_count : '—'}</strong></div>
-        <div className="gcc-metric-tile"><span className="gcc-metric-label">Frames</span><strong className="gcc-metric-value">{stats?.samples ?? 0}</strong></div>
+      <BorderBeam duration={10} colorFrom="#ff4d6d" colorTo="#e9bb91" opacity={stats?.pid ? 0.85 : 0.42} className="rounded-[20px]">
+        <SpotlightCard className="gcc-fps-hero" spotColor="rgba(255, 196, 186, 0.14)" spotSize={360}>
+          <div className="gcc-fps-live">
+            <div className="gcc-fps-readout">
+              <span className="gcc-fps-eyebrow">
+                <i className={`gcc-fps-dot ${stats?.pid ? 'is-live' : ''}`} />
+                Presented FPS
+              </span>
+              <strong className="gcc-fps-value">
+                <span>{stats?.fps == null ? '—' : <AnimatedNumber value={stats.fps} />}</span>
+                <small>FPS</small>
+              </strong>
+              <span className="gcc-fps-sub">
+                {stats?.pid ? `Live swap chain · PID ${stats.pid}` : 'Awaiting game capture'}
+              </span>
+            </div>
+            <div className="gcc-fps-chart-wrap">
+              <TelemetryChart values={fpsSamples} ceiling={fpsCeiling} label="Recent presented FPS from frame intervals" />
+              <div className="gcc-fps-chart-meta">
+                <span>{fpsSamples.length > 0 ? `${fpsSamples.length} frame intervals` : 'No interval samples yet'}</span>
+                <span>Ceiling {fpsCeiling.toFixed(0)} FPS</span>
+              </div>
+            </div>
+          </div>
+        </SpotlightCard>
+      </BorderBeam>
+
+      <div className="gcc-frame-metrics">
+        {[
+          { label: 'Displayed FPS', value: format(stats?.displayed_fps), unit: '', accent: '#4ade80' },
+          { label: 'Frame time', value: format(stats?.frametime_ms), unit: 'ms', accent: '#f3bf7a' },
+          { label: 'Average FPS', value: format(stats?.average_fps), unit: '', accent: '#ff6b7a' },
+          { label: '1% low', value: format(stats?.low_1_percent), unit: '', accent: '#b79eff' },
+          { label: '0.1% low', value: format(stats?.low_0_1_percent), unit: '', accent: '#f472b6' },
+          { label: 'Stutters', value: stats?.samples ? String(stats.stutter_count) : '—', unit: '', accent: '#fb923c' },
+          { label: 'Frames', value: String(stats?.samples ?? 0), unit: '', accent: '#e9bb91' },
+        ].map(({ label, value, unit, accent }) => (
+          <SpotlightCard
+            key={label}
+            className="gcc-frame-tile"
+            spotColor="rgba(255, 224, 218, 0.12)"
+            spotSize={200}
+            style={{ '--tile-accent': accent } as React.CSSProperties}
+          >
+            <div className="gcc-frame-tile-head">
+              <span className="gcc-frame-tile-label">{label}</span>
+              <span className="gcc-frame-tile-dot" aria-hidden="true" />
+            </div>
+            <strong className="gcc-frame-tile-value">
+              <span>{value}</span>
+              {unit && <small>{unit}</small>}
+            </strong>
+          </SpotlightCard>
+        ))}
       </div>
 
-      {stats && <FrametimeGraph values={stats.recent_frametimes_ms} />}
+      {stats && stats.recent_frametimes_ms.length > 1 && <details className="gcc-performance-details">
+        <summary>Frametime graph</summary>
+        <FrametimeGraph values={stats.recent_frametimes_ms} />
+      </details>}
 
       <p className="text-[11px] text-neutral-500">
         Presented FPS reflects application Present calls on one swap chain; Displayed FPS excludes dropped frames when display timing is reported. Stutters count frames slower than max(33.3 ms, 2× median).
@@ -261,10 +318,7 @@ export function FramePerformance() {
         </div>
 
         {history.length === 0 ? (
-          <div className="gcc-empty py-6">
-            <BarChart3 size={22} className="text-neutral-500" />
-            <p>No completed benchmarks saved yet.</p>
-          </div>
+          <PanelState icon={BarChart3} title="No saved benchmarks yet" description="Completed game captures will appear here for comparison." />
         ) : (
           <>
             {gameFilter && (() => {
@@ -310,5 +364,6 @@ export function FramePerformance() {
         )}
       </div>
     </section>
+    </BlurFade>
   );
 }

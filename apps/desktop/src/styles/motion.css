@@ -1,0 +1,103 @@
+/* GCC motion treatments. Shine Border adapted from Magic UI, Animated Badge
+   adapted from Eldora UI. Both MIT; see THIRD_PARTY_NOTICES.md. */
+:root {
+  --gcc-motion-fast: 160ms;
+  --gcc-motion-normal: 260ms;
+  --gcc-motion-ease: cubic-bezier(.2,.75,.25,1);
+  --gcc-motion-accent: #ff6974;
+}
+[data-theme='emerald'], [data-gcc-theme='emerald'] { --gcc-motion-accent: #45e6aa; }
+
+.gcc-nav-item, .gcc-dash-hero-actions > button { position: relative; }
+.gcc-shine-border {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 28%, var(--gcc-motion-accent) 49%, transparent 70%);
+  background-size: 300% 300%;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  animation: gcc-shine-border 12s linear infinite;
+  opacity: .7;
+}
+@keyframes gcc-shine-border {
+  0%, 100% { background-position: 0% 0%; }
+  50% { background-position: 100% 100%; }
+}
+.gcc-activity-badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 10px; border-radius: 999px;
+  border: 1px solid #ffffff24; background: #ffffff0a;
+  color: var(--gcc-muted, #c7b8b3); font-size: 11px; white-space: nowrap;
+}
+.gcc-activity-badge i {
+  width: 7px; height: 7px; border-radius: 50%; background: #a9989b;
+}
+.gcc-activity-badge.is-live { color: #b7f7d3; border-color: #4ade8038; }
+.gcc-activity-badge.is-live i {
+  background: #4ade80;
+  animation: gcc-live-pulse 2.4s ease-out infinite;
+}
+@keyframes gcc-live-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 #4ade8000; }
+  35% { box-shadow: 0 0 0 4px #4ade802b; }
+}
+.gcc-animated-number { font-variant-numeric: tabular-nums; }
+
+/* Give interactive surfaces a consistent response without moving layout. */
+.gcc-app :where(.gcc-btn, .gcc-top-action, .gcc-nav-item, .gcc-dash-game-card,
+  .gcc-dash-played, .gcc-dash-panel-head button, .gcc-dash-music-controls button) {
+  transition: color var(--gcc-motion-fast) ease, background-color var(--gcc-motion-fast) ease,
+    border-color var(--gcc-motion-fast) ease, box-shadow var(--gcc-motion-normal) var(--gcc-motion-ease),
+    transform var(--gcc-motion-normal) var(--gcc-motion-ease);
+}
+.gcc-app :where(.gcc-dash-game-card, .gcc-dash-played):hover {
+  transform: translateY(-2px);
+  box-shadow: 0 7px 16px #12030942;
+}
+.gcc-app :where(.gcc-btn, .gcc-top-action, .gcc-dash-music-controls button):active:not(:disabled) {
+  transform: scale(.97);
+}
+.gcc-app :where(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--gcc-motion-accent);
+  outline-offset: 3px;
+}
+.gcc-app .gcc-telemetry-panel {
+  transition: border-color var(--gcc-motion-normal) ease, box-shadow var(--gcc-motion-normal) ease;
+}
+.gcc-app .gcc-telemetry-panel:hover {
+  border-color: #ffffff42;
+  box-shadow: inset 0 1px 0 #ffffff14;
+}
+
+.gcc-app :where(.gcc-lib-card, .gcc-console-card) {
+  transition: transform var(--gcc-motion-normal) var(--gcc-motion-ease),
+    border-color var(--gcc-motion-fast) ease, box-shadow var(--gcc-motion-normal) ease;
+}
+.gcc-app :where(.gcc-lib-card, .gcc-console-card):hover {
+  transform: translateY(-3px);
+  border-color: var(--gcc-motion-accent);
+  box-shadow: 0 9px 24px #10020755;
+}
+.gcc-app :where(.gcc-search-results, .gcc-account-popover) {
+  animation: gcc-popover-in 180ms var(--gcc-motion-ease) both;
+  transform-origin: top center;
+}
+@keyframes gcc-popover-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gcc-shine-border, .gcc-activity-badge.is-live i,
+  .gcc-app :where(.gcc-search-results, .gcc-account-popover) { animation: none; }
+  .gcc-app :where(.gcc-btn, .gcc-top-action, .gcc-nav-item, .gcc-dash-game-card,
+    .gcc-dash-played, .gcc-dash-panel-head button, .gcc-dash-music-controls button,
+    .gcc-telemetry-panel, .gcc-lib-card, .gcc-console-card) { transition: none; }
+  .gcc-app :where(.gcc-dash-game-card, .gcc-dash-played, .gcc-lib-card, .gcc-console-card):hover,
+  .gcc-app :where(.gcc-btn, .gcc-top-action, .gcc-dash-music-controls button):active:not(:disabled) { transform: none; }
+}

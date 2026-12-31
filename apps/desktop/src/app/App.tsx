@@ -1,9 +1,9 @@
+import { VoiceProvider } from '../features/voice/VoiceProvider';
 import React, { useEffect, useState } from 'react';
 import { Shell } from '../components/layout/Shell';
 import { useGameStore } from '../stores/useGameStore';
 import { HomePage } from '../pages/Home/HomePage';
 import { LibraryPage } from '../pages/Library/LibraryPage';
-import { CompatibilityPage } from '../pages/Compatibility/CompatibilityPage';
 import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
 import { StreamingPage } from '../pages/Streaming/StreamingPage';
@@ -15,8 +15,7 @@ import { AccountGate } from '../components/communication/AccountGate';
 import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { CommunicationPage } from '../pages/Communication/CommunicationPage';
-import { GamingSessionPage } from '../pages/Session/GamingSessionPage';
-import { GameProfilesPage } from '../pages/Profiles/GameProfilesPage';
+import { GameCenterPage } from '../pages/GameCenter/GameCenterPage';
 import { HudVoiceBridge } from '../components/communication/HudVoiceBridge';
 import { finishSessionPreset } from '../services/sessionPreset';
 import { prefetchGameCovers } from '../services/artwork';
@@ -24,8 +23,10 @@ import { ensureAutomaticMetadata } from '../services/metadataRefresh';
 import { useAppearanceStore } from '../stores/useAppearanceStore';
 import { ConsolePage } from '../pages/Console/ConsolePage';
 import { useConsoleMode } from '../pages/Console/useConsoleMode';
+import { DialogProvider } from '../components/dialogs/DialogProvider';
+import { MusicPlayback } from '../components/music/MusicPlayback';
 
-export const App: React.FC = () => {
+const AppContent: React.FC = () => {
   const consoleMode = useConsoleMode();
   const [accountGateOpen, setAccountGateOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
@@ -104,17 +105,15 @@ export const App: React.FC = () => {
       case 'home':
         return <HomePage />;
       case 'session':
-        return <GamingSessionPage />;
       case 'profiles':
-        return <GameProfilesPage />;
+        return <GameCenterPage />;
       case 'library':
-        return <LibraryPage />;
       case 'compatibility':
-        return <CompatibilityPage />;
+        return <LibraryPage />;
       case 'performance':
         return <PerformancePage />;
       case 'audio':
-        return <AudioPage />;
+        return <AudioPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'streaming':
         return <StreamingPage />;
       case 'settings':
@@ -127,6 +126,7 @@ export const App: React.FC = () => {
   };
 
   return <>
+    <MusicPlayback />
     <HudVoiceBridge />
     {consoleMode.open ? <ConsolePage onExit={consoleMode.exit} notice={consoleMode.notice} /> : <Shell onEnterConsole={consoleMode.enter} onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
       {consoleMode.notice && <p role="status" className="gcc-alert">{consoleMode.notice}</p>}
@@ -138,4 +138,5 @@ export const App: React.FC = () => {
     {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
   </>;
 };
+export const App: React.FC = () => <DialogProvider><VoiceProvider><AppContent /></VoiceProvider></DialogProvider>;
 export default App;

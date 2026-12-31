@@ -149,7 +149,7 @@ export const GameModePresets: React.FC = () => {
         <div role="status" className="gcc-alert gcc-alert-warn">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Recovery journal found for preset <strong>{state.pending_recovery.preset_name}</strong>. Use <strong>Restore previous plan</strong> to revert, or GCC restores it on exit.
+            Recovery journal found for preset <strong>{state.pending_recovery.preset_name}</strong>. Use <strong>Restore previous plan</strong> to revert, or Onyx restores it on exit.
           </p>
         </div>
       )}

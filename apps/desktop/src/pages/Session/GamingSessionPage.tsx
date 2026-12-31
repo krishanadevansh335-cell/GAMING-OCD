@@ -16,7 +16,7 @@ interface Benchmark { game_id: string; title: string; created_at: string; metric
 interface PresetState { pending_recovery: unknown | null }
 const fmt = (n: number | null | undefined, unit = '') => n == null ? '—' : `${n.toFixed(1)}${unit}`;
 
-export function GamingSessionPage() {
+export function GamingSessionPage({ embedded = false }: { embedded?: boolean }) {
   const games = useGameStore(s => s.games);
   const active = useGameStore(s => s.activeSession);
   const launch = useGameStore(s => s.launchCurrentGame);
@@ -25,7 +25,8 @@ export function GamingSessionPage() {
   const sessions = useGameStore(s => s.sessions);
   const recording = useRecordingStore();
   const preset = useSessionPreset();
-  const [selected, setSelected] = useState('');
+  const selectedGame = useGameStore(s => s.selectedGame);
+  const [selected, setSelected] = useState(selectedGame?.id ?? '');
   const [frames, setFrames] = useState<Frames | null>(null);
   const [system, setSystem] = useState<Metrics | null>(null);
   const [gpu, setGpu] = useState<GpuSample | null>(null);
@@ -46,7 +47,9 @@ export function GamingSessionPage() {
   const [audioMessage, setAudioMessage] = useState('');
   const installed = games.filter(g => g.is_installed && g.launch_action.kind !== 'unsupported');
   const runningId = active?.status === 'running' ? active.game_id : null;
-  const chosen = selectSessionGame(games, selected, runningId);
+  const chosen = embedded
+    ? (games.find(g => g.id === (runningId ?? selectedGame?.id)) ?? null)
+    : selectSessionGame(games, selected, runningId);
   const recent = [...history]
     .filter(h => h.game_id === (runningId ?? chosen?.id))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
@@ -183,16 +186,16 @@ export function GamingSessionPage() {
 
   return (
     <div className="gcc-content-page">
-      <header className="gcc-page-header">
+      {!embedded && <header className="gcc-page-header">
         <h2>Gaming Session</h2>
         <p>Launch games, monitor live telemetry, control recording/OBS, and configure audio in one command deck.</p>
-      </header>
+      </header>}
 
-      <section className="gcc-card space-y-4">
+      <section className="gcc-card space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Play size={17} className="text-emerald-400" />
-            <h3 className="text-base font-bold text-white">Session controls</h3>
+            <h3 className="text-base font-bold text-white">Session status</h3>
           </div>
           <span className={`gcc-pill ${active?.status === 'running' ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
             {active ? active.status.replace('_', ' ') : 'Standby'}
@@ -200,7 +203,7 @@ export function GamingSessionPage() {
         </div>
 
         <p className="text-sm text-neutral-400">{active ? describeLaunchOutcome(active) : 'No active GCC session.'}</p>
-        {gameProfile && chosen && (
+        {!embedded && gameProfile && chosen && (
           <div className="gcc-card-subtle grid gap-2 text-xs text-neutral-400 sm:grid-cols-3">
             <span>Profile · {chosen.title}</span>
             <span>Power preset · {gameProfile.apply_power_on_launch ? gameProfile.power_preset_id ?? 'Default' : 'Unchanged'}</span>
@@ -209,28 +212,28 @@ export function GamingSessionPage() {
         )}
 
         <div className="flex flex-wrap items-end gap-3">
-          <label className="min-w-[220px] flex-1 space-y-1 text-xs font-medium text-neutral-400">
+          {!embedded && <label className="min-w-[220px] flex-1 space-y-1 text-xs font-medium text-neutral-400">
             Game to launch
             <select
               aria-label="Choose game"
               value={chosen?.id ?? ''}
               disabled={!!runningId}
-              onChange={e => { setSelected(e.target.value); setConfirmPreset(false); }}
+              onChange={e => { setSelected(e.target.value); selectGame(games.find(g => g.id === e.target.value) ?? null); setConfirmPreset(false); }}
               className="gcc-control"
             >
               {!installed.length && <option value="">No installed games</option>}
               {installed.map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
             </select>
-          </label>
-          <button className="gcc-btn gcc-btn-primary" disabled={!chosen || busy || !isTauri()} onClick={() => void launchSelected(false)}>
+          </label>}
+          {!embedded && <button className="gcc-btn gcc-btn-primary" disabled={!chosen || busy || !isTauri()} onClick={() => void launchSelected(false)}>
             <Play size={15} /> Launch game
-          </button>
-          <button className="gcc-btn" disabled={!chosen || busy || !isTauri() || !!preset.owner} onClick={() => setConfirmPreset(!confirmPreset)}>
+          </button>}
+          <button className="gcc-btn" disabled={!chosen?.is_installed || busy || !isTauri() || !!preset.owner} onClick={() => setConfirmPreset(!confirmPreset)}>
             <Zap size={15} /> Launch with Gaming preset
           </button>
-          <button className="gcc-btn" disabled={!chosen} onClick={() => { if (chosen) { selectGame(chosen); navigate('profiles'); } }}>
+          {!embedded && <button className="gcc-btn" disabled={!chosen} onClick={() => { if (chosen) { selectGame(chosen); navigate('profiles'); } }}>
             Game profile
-          </button>
+          </button>}
           {preset.owner && (
             <button className="gcc-btn gcc-btn-amber" onClick={() => void finishSessionPreset(preset.owner!)}>
               <RotateCcw size={14} /> Restore power plan
@@ -240,7 +243,7 @@ export function GamingSessionPage() {
 
         {confirmPreset && (
           <div className="gcc-alert gcc-alert-warn flex-col gap-3">
-            <p>Apply the available Gaming power plan and launch? GCC restores the previous plan when a verified game exits. Unverified store handoffs may require manual restore.</p>
+            <p>Apply the available Gaming power plan and launch? Onyx restores the previous plan when a verified game exits. Unverified store handoffs may require manual restore.</p>
             <div className="flex flex-wrap gap-2">
               <button className="gcc-btn gcc-btn-primary" onClick={() => void launchSelected(true)}>Confirm and launch</button>
               <button className="gcc-btn" onClick={() => setConfirmPreset(false)}>Cancel</button>
@@ -296,7 +299,7 @@ export function GamingSessionPage() {
                 Include mic
               </label>
               <button className={`gcc-btn ${recording.recording ? 'gcc-btn-danger' : 'gcc-btn-primary'}`} disabled={recording.busy || !isTauri()} onClick={() => recording.recording ? recording.stop() : void recording.start(quality, mic)}>
-                {recording.recording ? 'Stop and save' : 'Record with GCC'}
+                {recording.recording ? 'Stop and save' : 'Record with Onyx'}
               </button>
             </div>
             {recording.message && <p role="status" className="text-xs text-neutral-300">{recording.message}</p>}

@@ -1,6 +1,8 @@
+import { AppDialog } from '../../components/dialogs/AppDialog';
 import React, { useEffect, useState } from 'react';
 import { Archive, FolderPlus, RotateCcw, Trash2 } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { PanelState } from '../../components/PanelState';
 
 interface SaveFolderConfig {
   game_id: string;
@@ -177,10 +179,7 @@ export const SaveManager: React.FC = () => {
       <div className="space-y-2 border-t border-neutral-800/80 pt-3">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Backups</h4>
         {(!state || state.backups.length === 0) ? (
-          <div className="gcc-empty py-6">
-            <Archive size={22} className="text-neutral-500" />
-            <p>No backups created yet.</p>
-          </div>
+          <PanelState icon={Archive} title="No backups created yet" description="Configure a save folder, then create a backup to keep a recoverable copy." />
         ) : (
           state.backups.map(b => (
             <div key={b.id} className="gcc-card-subtle flex flex-wrap items-center justify-between gap-2">
@@ -207,19 +206,16 @@ export const SaveManager: React.FC = () => {
       </div>
 
       {confirmRestore && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4 backdrop-blur-sm" role="presentation">
-          <div role="dialog" aria-modal="true" className="gcc-card max-w-md space-y-4">
-            <h4 className="text-lg font-bold text-white">Restore save backup?</h4>
+        <AppDialog title="Restore save backup?" onCancel={() => setConfirmRestore(null)}>
             <p className="text-sm text-neutral-300">
               Restore <strong>{confirmRestore.game_title}</strong> from {formatTime(confirmRestore.created_at_epoch_secs)}?
-              GCC will verify archive integrity and create a safety backup of your current save folder before replacing files.
+              Onyx will verify archive integrity and create a safety backup of your current save folder before replacing files.
             </p>
-            <div className="flex justify-end gap-2">
+            <div className="gcc-dialog-actions">
               <button onClick={() => setConfirmRestore(null)} className="gcc-btn">Cancel</button>
               <button onClick={() => void restoreConfirmed(confirmRestore)} className="gcc-btn gcc-btn-amber">Confirm restore</button>
             </div>
-          </div>
-        </div>
+        </AppDialog>
       )}
 
       {message && <p role="status" className="gcc-alert gcc-alert-ok">{message}</p>}
