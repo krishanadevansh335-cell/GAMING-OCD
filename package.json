@@ -8,7 +8,8 @@
     "dev": "pnpm --filter desktop dev",
     "build": "pnpm --filter desktop build",
     "tauri": "pnpm --filter desktop tauri",
-    "tauri:dev": "pnpm --filter desktop tauri dev",
+    "tauri:dev": "node scripts/dev-desktop.mjs",
+    "communication:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Start-LocalCommunication.ps1 -InstallPortablePostgres",
     "tauri:build": "pnpm --filter desktop tauri build",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test"
