@@ -35,6 +35,8 @@ mod security;
 mod social;
 mod steam_social;
 mod voice;
+mod squad_voice;
+mod soundboard;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -153,6 +155,8 @@ fn build_router(state: AppState) -> Router {
         .merge(party_invitations::routes())
         .merge(steam_social::routes())
         .merge(voice::routes())
+        .merge(squad_voice::router())
+        .merge(soundboard::router())
         .merge(security::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -188,10 +192,10 @@ fn validate_credentials(c: &Registration) -> ApiResult<()> {
             "Username must be 3–32 letters, numbers, _ or -.",
         ));
     }
-    if !(12..=128).contains(&c.password.len()) {
+    if !(8..=128).contains(&c.password.chars().count()) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Password must be 12–128 characters.",
+            "Password must be 8–128 characters.",
         ));
     }
     Ok(())
@@ -327,7 +331,7 @@ async fn login(
     State(s): State<AppState>,
     Json(c): Json<Credentials>,
 ) -> ApiResult<Json<AuthResponse>> {
-    if c.password.len() > 128 || c.email_or_username.trim().len() > 254 {
+    if c.password.chars().count() > 128 || c.email_or_username.trim().len() > 254 {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
@@ -544,6 +548,7 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
             },
             event = presence_events.recv() => if let Ok(event) = event {
                 let visible = match &event {
+                    ServerEvent::Soundboard { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
                     ServerEvent::Social { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
                     ServerEvent::Presence { user_id: other, .. } => {
                         match Uuid::parse_str(other) {
@@ -610,6 +615,24 @@ mod tests {
         .is_err());
         assert!(validate_email("player@example.com").is_ok());
         assert!(validate_email("not-an-email").is_err());
+    }
+
+    #[test]
+    fn registration_accepts_eight_to_128_password_characters() {
+        for (password, valid) in [
+            ("1234567".to_owned(), false),
+            ("12345678".to_owned(), true),
+            ("é".repeat(8), true),
+            ("a".repeat(128), true),
+            ("a".repeat(129), false),
+        ] {
+            let credentials = Registration {
+                username: "player".into(),
+                email: "player@example.com".into(),
+                password,
+            };
+            assert_eq!(validate_credentials(&credentials).is_ok(), valid);
+        }
     }
 
     #[test]
@@ -805,7 +828,7 @@ mod tests {
         let app = build_router(AppState::new(db.clone(), presence));
         let username = format!("t_{}", &Uuid::new_v4().simple().to_string()[..20]);
         let email = format!("{username}@example.test");
-        let password = "Correct-Horse-42-Orange";
+        let password = "test1234";
         let response = app
             .clone()
             .oneshot(
@@ -1246,7 +1269,7 @@ mod tests {
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 6);
+        assert_eq!(migrations.len(), 9);
         assert_eq!(migrations[0].version, 1);
         assert_eq!(migrations[1].version, 2);
         assert_eq!(migrations[2].version, 3);

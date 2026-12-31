@@ -1,4 +1,17 @@
 pub mod audio;
+#[cfg(windows)]
+pub mod screen_capture;
+#[cfg(windows)]
+extern crate self as windows_core;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use windows::core::*;
+#[cfg(windows)]
+pub mod loopback_poc;
+#[cfg(windows)]
+pub fn key_is_down(key: i32) -> bool {
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(key) < 0 }
+}
 pub mod config;
 pub mod execution_context;
 pub mod mumble;

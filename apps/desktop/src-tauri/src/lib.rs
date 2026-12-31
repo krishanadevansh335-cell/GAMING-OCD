@@ -93,6 +93,38 @@ pub fn run() {
             commands::audio::get_mumble_status,
             commands::audio::launch_mumble,
             commands::audio::list_audio_devices,
+            #[cfg(windows)]
+            commands::screen_capture::list_native_poc_windows,
+            #[cfg(windows)]
+            commands::screen_capture::start_native_poc_capture,
+            #[cfg(windows)]
+            commands::screen_capture::stop_native_poc_capture,
+            #[cfg(windows)]
+            commands::screen_capture::native_poc_capture_stats,
+            commands::loopback_poc::loopback_start,
+            commands::loopback_poc::loopback_read,
+            commands::loopback_poc::loopback_stop,
+            commands::push_to_talk::watch_push_to_talk,
+            commands::push_to_talk::stop_push_to_talk,
+            commands::music::music_get_navidrome_config,
+            commands::music::music_save_navidrome_config,
+            commands::music::music_clear_navidrome_secret,
+            commands::music::music_test_navidrome,
+            commands::music::music_search,
+            commands::music::music_list_navidrome_playlists,
+            commands::music::music_get_navidrome_playlist_tracks,
+            commands::music::music_list_folders,
+            commands::music::music_add_folder,
+            commands::music::music_remove_folder,
+            commands::music::music_scan_folders,
+            commands::music::music_list_local_tracks,
+            commands::music::music_list_playlists,
+            commands::music::music_create_playlist,
+            commands::music::music_delete_playlist,
+            commands::music::music_add_playlist_item,
+            commands::music::music_remove_playlist_item,
+            commands::music::music_get_stream_url,
+            commands::music::music_get_cover_url,
             commands::communication::communication_register,
             commands::communication::communication_login,
             commands::communication::communication_logout,
@@ -101,6 +133,8 @@ pub fn run() {
             commands::communication::communication_update_profile,
             commands::communication::communication_api_request,
             commands::communication::communication_connection_status,
+            commands::communication::online_voice_request,
+            commands::communication::online_squad_action,
             commands::routing::get_current_os,
             commands::routing::request_os_reboot,
         ])
@@ -111,6 +145,7 @@ pub fn run() {
                 commands::hud::cleanup_hud();
                 commands::frames::stop_active_capture();
                 commands::recording::flush_all_recordings();
+                commands::music::shutdown_proxy();
                 if let Err(error) = commands::presets::restore_owned_preset_on_exit() {
                     eprintln!("GCC could not restore Game Mode preset on exit: {error}");
                 }

@@ -52,6 +52,16 @@ pub enum ServerEvent {
         online: bool,
     },
     HeartbeatAck,
+    Soundboard {
+        #[serde(skip_serializing, default)]
+        recipients: Vec<String>,
+        room_id: String,
+        sound_id: String,
+        sender_id: String,
+        event_id: String,
+        emoji: String,
+        duration_ms: i32,
+    },
     Social {
         #[serde(skip_serializing, default)]
         recipients: Vec<String>,
@@ -262,9 +272,9 @@ mod tests {
         assert_eq!(
             format_api_error(
                 reqwest::StatusCode::BAD_REQUEST,
-                r#"{"error":"Password must contain 12–128 characters."}"#
+                r#"{"error":"Password must contain 8–128 characters."}"#
             ),
-            "HTTP 400 Bad Request: Password must contain 12–128 characters."
+            "HTTP 400 Bad Request: Password must contain 8–128 characters."
         );
     }
 

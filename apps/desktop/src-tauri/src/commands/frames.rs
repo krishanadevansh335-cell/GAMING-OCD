@@ -321,7 +321,7 @@ pub fn get_frame_capture_status() -> CaptureEngineStatus {
             is_elevated: access.is_elevated,
             in_performance_log_users: access.in_perf_log_users,
             setup_guidance,
-            etw_note: "Bundled PresentMon sidecar was not found alongside GAMING-OCD.".into(),
+            etw_note: "Bundled PresentMon sidecar was not found alongside ONYX LUNCHER.".into(),
         },
     }
 }
@@ -469,7 +469,7 @@ async fn start_capture(
     }
 
     let (binary_path, _source) = resolve_presentmon().ok_or_else(|| {
-        "Built-in PresentMon sidecar was not found in this GAMING-OCD installation.".to_owned()
+        "Built-in PresentMon sidecar was not found in this ONYX LUNCHER installation.".to_owned()
     })?;
 
     // Unique per-capture session name; intentionally omit --stop_existing_session

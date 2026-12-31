@@ -7,7 +7,48 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 use std::path::Path;
 
-const CURRENT_SCHEMA_VERSION: i64 = 5;
+const CURRENT_SCHEMA_VERSION: i64 = 6;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MusicFolderRecord {
+    pub id: i64,
+    pub path: String,
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LocalMusicTrackRecord {
+    pub id: String,
+    pub folder_id: i64,
+    pub file_path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: Option<i64>,
+    pub format: String,
+    pub modified_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MusicPlaylistItemRecord {
+    pub playlist_id: i64,
+    pub position: i64,
+    pub provider: String,
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MusicPlaylistRecord {
+    pub id: i64,
+    pub name: String,
+    pub provider: String,
+    pub created_at: String,
+    pub items: Vec<MusicPlaylistItemRecord>,
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameCollection {
@@ -358,12 +399,336 @@ impl LocalDatabase {
             version = 5;
         }
 
+        if version < 6 {
+            let transaction = connection.transaction().map_err(database_error)?;
+            transaction
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS music_folders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        path TEXT NOT NULL UNIQUE,
+                        added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE TABLE IF NOT EXISTS music_local_tracks (
+                        id TEXT PRIMARY KEY,
+                        folder_id INTEGER NOT NULL REFERENCES music_folders(id) ON DELETE CASCADE,
+                        file_path TEXT NOT NULL UNIQUE,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL,
+                        duration_ms INTEGER,
+                        format TEXT NOT NULL,
+                        modified_at INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS music_playlists (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        provider TEXT NOT NULL DEFAULT 'local',
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    CREATE TABLE IF NOT EXISTS music_playlist_items (
+                        playlist_id INTEGER NOT NULL REFERENCES music_playlists(id) ON DELETE CASCADE,
+                        position INTEGER NOT NULL,
+                        provider TEXT NOT NULL,
+                        track_id TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL,
+                        duration_ms INTEGER,
+                        PRIMARY KEY(playlist_id, position)
+                    );
+                    INSERT INTO schema_migrations(version) VALUES (6);",
+                )
+                .map_err(database_error)?;
+            transaction.commit().map_err(database_error)?;
+            version = 6;
+        }
+
         if version != CURRENT_SCHEMA_VERSION {
             return Err(GccError::Database(format!(
                 "Unsupported database schema version {version}; expected {CURRENT_SCHEMA_VERSION}"
             )));
         }
         Ok(Self { connection })
+    }
+
+    pub fn list_music_folders(&self) -> Result<Vec<MusicFolderRecord>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, path, added_at FROM music_folders ORDER BY id ASC")
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(MusicFolderRecord {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    added_at: row.get(2)?,
+                })
+            })
+            .map_err(database_error)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(database_error)
+    }
+
+    pub fn add_music_folder(&self, path: &str) -> Result<MusicFolderRecord> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(GccError::Database(
+                "Music folder path cannot be empty.".into(),
+            ));
+        }
+        self.connection
+            .execute(
+                "INSERT INTO music_folders(path) VALUES (?1) ON CONFLICT(path) DO NOTHING",
+                params![trimmed],
+            )
+            .map_err(database_error)?;
+        self.connection
+            .query_row(
+                "SELECT id, path, added_at FROM music_folders WHERE path = ?1",
+                params![trimmed],
+                |row| {
+                    Ok(MusicFolderRecord {
+                        id: row.get(0)?,
+                        path: row.get(1)?,
+                        added_at: row.get(2)?,
+                    })
+                },
+            )
+            .map_err(database_error)
+    }
+
+    pub fn remove_music_folder(&self, folder_id: i64) -> Result<()> {
+        self.connection
+            .execute(
+                "DELETE FROM music_folders WHERE id = ?1",
+                params![folder_id],
+            )
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn replace_folder_tracks(
+        &mut self,
+        folder_id: i64,
+        tracks: &[LocalMusicTrackRecord],
+    ) -> Result<()> {
+        let tx = self.connection.transaction().map_err(database_error)?;
+        tx.execute(
+            "DELETE FROM music_local_tracks WHERE folder_id = ?1",
+            params![folder_id],
+        )
+        .map_err(database_error)?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO music_local_tracks
+                     (id, folder_id, file_path, title, artist, album, duration_ms, format, modified_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )
+                .map_err(database_error)?;
+            for track in tracks {
+                stmt.execute(params![
+                    track.id,
+                    folder_id,
+                    track.file_path,
+                    track.title,
+                    track.artist,
+                    track.album,
+                    track.duration_ms,
+                    track.format,
+                    track.modified_at
+                ])
+                .map_err(database_error)?;
+            }
+        }
+        tx.commit().map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn list_local_music_tracks(
+        &self,
+        query: Option<&str>,
+    ) -> Result<Vec<LocalMusicTrackRecord>> {
+        let pattern = format!("%{}%", query.unwrap_or("").trim());
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, folder_id, file_path, title, artist, album, duration_ms, format, modified_at
+                 FROM music_local_tracks
+                 WHERE title LIKE ?1 COLLATE NOCASE
+                    OR artist LIKE ?1 COLLATE NOCASE
+                    OR album LIKE ?1 COLLATE NOCASE
+                 ORDER BY artist COLLATE NOCASE ASC, album COLLATE NOCASE ASC, title COLLATE NOCASE ASC",
+            )
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map(params![pattern], |row| {
+                Ok(LocalMusicTrackRecord {
+                    id: row.get(0)?,
+                    folder_id: row.get(1)?,
+                    file_path: row.get(2)?,
+                    title: row.get(3)?,
+                    artist: row.get(4)?,
+                    album: row.get(5)?,
+                    duration_ms: row.get(6)?,
+                    format: row.get(7)?,
+                    modified_at: row.get(8)?,
+                })
+            })
+            .map_err(database_error)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(database_error)
+    }
+
+    pub fn get_local_music_track_path(&self, track_id: &str) -> Result<Option<String>> {
+        self.connection
+            .query_row(
+                "SELECT file_path FROM music_local_tracks WHERE id = ?1",
+                params![track_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(database_error)
+    }
+
+    pub fn list_music_playlists(&self) -> Result<Vec<MusicPlaylistRecord>> {
+        let mut stmt = self
+            .connection
+            .prepare(
+                "SELECT id, name, provider, created_at FROM music_playlists ORDER BY name COLLATE NOCASE ASC",
+            )
+            .map_err(database_error)?;
+        let mut playlists = stmt
+            .query_map([], |row| {
+                Ok(MusicPlaylistRecord {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    provider: row.get(2)?,
+                    created_at: row.get(3)?,
+                    items: Vec::new(),
+                })
+            })
+            .map_err(database_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(database_error)?;
+
+        let mut item_stmt = self
+            .connection
+            .prepare(
+                "SELECT playlist_id, position, provider, track_id, title, artist, album, duration_ms
+                 FROM music_playlist_items
+                 WHERE playlist_id = ?1
+                 ORDER BY position ASC",
+            )
+            .map_err(database_error)?;
+        for playlist in &mut playlists {
+            playlist.items = item_stmt
+                .query_map(params![playlist.id], |row| {
+                    Ok(MusicPlaylistItemRecord {
+                        playlist_id: row.get(0)?,
+                        position: row.get(1)?,
+                        provider: row.get(2)?,
+                        track_id: row.get(3)?,
+                        title: row.get(4)?,
+                        artist: row.get(5)?,
+                        album: row.get(6)?,
+                        duration_ms: row.get(7)?,
+                    })
+                })
+                .map_err(database_error)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(database_error)?;
+        }
+        Ok(playlists)
+    }
+
+    pub fn create_music_playlist(&self, name: &str, provider: &str) -> Result<MusicPlaylistRecord> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > 80 {
+            return Err(GccError::Database(
+                "Playlist name must be between 1 and 80 characters.".into(),
+            ));
+        }
+        self.connection
+            .execute(
+                "INSERT INTO music_playlists(name, provider) VALUES (?1, ?2)",
+                params![trimmed, provider],
+            )
+            .map_err(database_error)?;
+        let id = self.connection.last_insert_rowid();
+        self.connection
+            .query_row(
+                "SELECT id, name, provider, created_at FROM music_playlists WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(MusicPlaylistRecord {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        provider: row.get(2)?,
+                        created_at: row.get(3)?,
+                        items: Vec::new(),
+                    })
+                },
+            )
+            .map_err(database_error)
+    }
+
+    pub fn delete_music_playlist(&self, playlist_id: i64) -> Result<()> {
+        self.connection
+            .execute(
+                "DELETE FROM music_playlists WHERE id = ?1",
+                params![playlist_id],
+            )
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn add_track_to_playlist(
+        &self,
+        playlist_id: i64,
+        provider: &str,
+        track_id: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        duration_ms: Option<i64>,
+    ) -> Result<()> {
+        let next_pos: i64 = self
+            .connection
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM music_playlist_items WHERE playlist_id = ?1",
+                params![playlist_id],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        self.connection
+            .execute(
+                "INSERT INTO music_playlist_items
+                 (playlist_id, position, provider, track_id, title, artist, album, duration_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    playlist_id,
+                    next_pos,
+                    provider,
+                    track_id,
+                    title,
+                    artist,
+                    album,
+                    duration_ms
+                ],
+            )
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn remove_playlist_item(&self, playlist_id: i64, position: i64) -> Result<()> {
+        self.connection
+            .execute(
+                "DELETE FROM music_playlist_items WHERE playlist_id = ?1 AND position = ?2",
+                params![playlist_id, position],
+            )
+            .map_err(database_error)?;
+        Ok(())
     }
 
     pub fn list_collections(&self) -> Result<Vec<GameCollection>> {
@@ -1888,5 +2253,53 @@ mod tests {
         assert_eq!(history[0]["session_id"], session.id.to_string());
         assert_eq!(history[0]["title"], "Benchmark Fixture");
         assert_eq!(history[0]["metrics"]["average_fps"], 120.5);
+    }
+
+    #[test]
+    fn music_tables_migrate_and_round_trip() {
+        let mut db = LocalDatabase::open_in_memory().unwrap();
+        let folder = db.add_music_folder("C:\\Music\\FLAC").unwrap();
+        assert_eq!(db.list_music_folders().unwrap().len(), 1);
+
+        let track = LocalMusicTrackRecord {
+            id: "track-1".into(),
+            folder_id: folder.id,
+            file_path: "C:\\Music\\FLAC\\Artist\\Album\\01 - Song.flac".into(),
+            title: "Song — 日本語".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            duration_ms: Some(182_000),
+            format: "flac".into(),
+            modified_at: 1_700_000_000,
+        };
+        db.replace_folder_tracks(folder.id, &[track.clone()])
+            .unwrap();
+        assert_eq!(db.list_local_music_tracks(None).unwrap().len(), 1);
+        assert_eq!(db.list_local_music_tracks(Some("日本語")).unwrap().len(), 1);
+        assert_eq!(
+            db.get_local_music_track_path("track-1").unwrap(),
+            Some(track.file_path.clone())
+        );
+
+        let playlist = db.create_music_playlist("Chill Gaming", "local").unwrap();
+        db.add_track_to_playlist(
+            playlist.id,
+            "local",
+            "track-1",
+            "Song — 日本語",
+            "Artist",
+            "Album",
+            Some(182_000),
+        )
+        .unwrap();
+        let playlists = db.list_music_playlists().unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].items.len(), 1);
+
+        db.remove_playlist_item(playlist.id, 0).unwrap();
+        assert!(db.list_music_playlists().unwrap()[0].items.is_empty());
+
+        db.remove_music_folder(folder.id).unwrap();
+        assert!(db.list_local_music_tracks(None).unwrap().is_empty());
     }
 }

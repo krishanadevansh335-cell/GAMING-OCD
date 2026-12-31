@@ -4,6 +4,10 @@ The communication service is a separate Rust process and PostgreSQL database. It
 
 ## Start locally
 
+On Windows, `pnpm communication:dev` initializes a loopback-only PostgreSQL development instance and starts the service. This opt-in command downloads a pinned portable PostgreSQL 16 runtime if needed. Development data and the Windows-protected database password are stored under `%LOCALAPPDATA%\Gaming-OCD\communication-dev`. Subsequent `pnpm tauri:dev` runs start the service automatically when the portable runtime is available. This setup is for local development. Packaged clients need a separately hosted communication service.
+
+Alternatively use Docker or an existing PostgreSQL server as described below.
+
 1. Copy `.env.example` to `.env` in the repository root and adjust values if needed. Defaults bind API and PostgreSQL to loopback only.
 2. Start PostgreSQL: `docker compose -f services/communication-server/docker-compose.yml up -d`
 3. From the repository root, run `cargo run -p communication-server`.

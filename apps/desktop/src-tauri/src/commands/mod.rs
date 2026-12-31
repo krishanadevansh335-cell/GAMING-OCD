@@ -5,9 +5,14 @@ pub mod compatibility;
 pub mod frames;
 pub mod games;
 pub mod hud;
+pub mod music;
 pub mod performance;
 pub mod presets;
 pub mod profiles;
+pub mod push_to_talk;
+#[cfg(windows)]
+pub mod screen_capture;
+pub mod loopback_poc;
 pub mod recording;
 pub mod rooms;
 pub mod routing;

@@ -290,7 +290,7 @@ pub fn read_room_qr(width: usize, height: usize, grayscale: Vec<u8>) -> Result<S
             }
         }
     }
-    Err("No GAMING-OCD room QR code was found.".into())
+    Err("No ONYX LUNCHER room QR code was found.".into())
 }
 
 #[tauri::command]
