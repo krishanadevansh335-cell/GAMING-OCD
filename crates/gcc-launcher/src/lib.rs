@@ -5,6 +5,7 @@ use gcc_core::{
 use gcc_game_mode::GameModeController;
 use std::path::Path;
 use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
 pub struct LauncherService {
     /// Kept for the existing Game Mode settings screen. Launching does not start
@@ -169,6 +170,200 @@ fn steam_launch_context_is_restricted(current_integrity: u32) -> bool {
     current_integrity < platform_windows::MEDIUM_INTEGRITY_RID
 }
 
+/// Returns a running process whose executable name is among the store game's
+/// locally discovered executable candidates. Process enumeration is read-only.
+pub fn find_candidate_process(candidates: &[String]) -> Result<Option<(u32, String)>> {
+    find_candidate_process_excluding(candidates, &[])
+}
+
+/// Captures the PIDs of matching processes before a store handoff so an
+/// already-running copy of a game cannot be mistaken for the new launch.
+pub fn candidate_process_ids(candidates: &[String]) -> Result<Vec<u32>> {
+    let normalized_candidates = normalize_candidates(candidates);
+    if normalized_candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(enumerate_process_names()?
+        .into_iter()
+        .filter_map(|(pid, names)| {
+            names
+                .iter()
+                .any(|name| candidate_matches(name, &normalized_candidates))
+                .then_some(pid)
+        })
+        .collect())
+}
+
+fn find_candidate_process_excluding(
+    candidates: &[String],
+    excluded_pids: &[u32],
+) -> Result<Option<(u32, String)>> {
+    let normalized_candidates = normalize_candidates(candidates);
+    if normalized_candidates.is_empty() {
+        return Ok(None);
+    }
+    Ok(find_candidate_process_in_snapshot(
+        &enumerate_process_names()?,
+        &normalized_candidates,
+        excluded_pids,
+    ))
+}
+
+fn find_candidate_process_in_snapshot(
+    processes: &[(u32, Vec<String>)],
+    normalized_candidates: &[String],
+    excluded_pids: &[u32],
+) -> Option<(u32, String)> {
+    for (pid, names) in processes {
+        if excluded_pids.contains(pid) {
+            continue;
+        }
+        if let Some(name) = names
+            .iter()
+            .find(|name| candidate_matches(name, &normalized_candidates))
+        {
+            return Some((*pid, normalize_executable_name(name)));
+        }
+    }
+    None
+}
+
+fn normalize_candidates(candidates: &[String]) -> Vec<String> {
+    candidates
+        .iter()
+        .map(|candidate| normalize_executable_name(candidate))
+        .filter(|candidate| !candidate.is_empty())
+        .collect()
+}
+
+fn candidate_matches(name: &str, normalized_candidates: &[String]) -> bool {
+    let normalized_name = normalize_executable_name(name);
+    normalized_candidates
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(&normalized_name))
+}
+
+/// Polls for a matching process that was not present in the pre-handoff
+/// snapshot. Existing copies remain ignored for the entire polling window.
+pub fn wait_for_new_candidate_process(
+    candidates: &[String],
+    preexisting_pids: &[u32],
+    timeout: Duration,
+    poll_interval: Duration,
+) -> Result<Option<(u32, String)>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(process) = find_candidate_process_excluding(candidates, preexisting_pids)? {
+            return Ok(Some(process));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(poll_interval.max(Duration::from_millis(10)));
+    }
+}
+
+/*
+ * Kept as a general-purpose helper for callers that do not have a pre-launch
+ * process snapshot.
+ */
+
+/// Polls for the first matching game process until the timeout expires.
+pub fn wait_for_candidate_process(
+    candidates: &[String],
+    timeout: Duration,
+    poll_interval: Duration,
+) -> Result<Option<(u32, String)>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(process) = find_candidate_process(candidates)? {
+            return Ok(Some(process));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(poll_interval.max(Duration::from_millis(10)));
+    }
+}
+
+/// Checks whether a previously observed candidate PID is still alive under
+/// the same executable name, avoiding a false positive if Windows reuses it.
+pub fn is_candidate_process_running(pid: u32, candidates: &[String]) -> Result<bool> {
+    if candidates.is_empty() {
+        return Ok(false);
+    }
+    let normalized_candidates = candidates
+        .iter()
+        .map(|candidate| normalize_executable_name(candidate))
+        .collect::<Vec<_>>();
+    Ok(enumerate_process_names()?
+        .iter()
+        .any(|(running_pid, names)| {
+            *running_pid == pid
+                && names.iter().any(|name| {
+                    let normalized_name = normalize_executable_name(name);
+                    normalized_candidates
+                        .iter()
+                        .any(|candidate| candidate.eq_ignore_ascii_case(&normalized_name))
+                })
+        }))
+}
+
+fn normalize_executable_name(value: &str) -> String {
+    value
+        .trim_matches(['"', '\''])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(value)
+        .to_ascii_lowercase()
+}
+
+fn enumerate_process_names() -> Result<Vec<(u32, Vec<String>)>> {
+    #[cfg(target_os = "windows")]
+    {
+        platform_windows::ProcessFreezer::new()
+            .enumerate_running_processes()
+            .map(|processes| {
+                processes
+                    .into_iter()
+                    .map(|(pid, name)| (pid, vec![name]))
+                    .collect()
+            })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        platform_linux::enumerate_running_processes()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("ps")
+            .args(["-axo", "pid=,comm="])
+            .output()
+            .map_err(|error| {
+                GccError::Platform(format!("Could not enumerate processes: {error}"))
+            })?;
+        if !output.status.success() {
+            return Err(GccError::Platform(
+                "Could not enumerate running processes.".into(),
+            ));
+        }
+        let processes = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.trim().splitn(2, char::is_whitespace);
+                let pid = fields.next()?.parse::<u32>().ok()?;
+                let name = fields.next()?.trim();
+                (!name.is_empty()).then(|| (pid, vec![name.to_owned()]))
+            })
+            .collect();
+        Ok(processes)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        Ok(Vec::new())
+    }
+}
+
 fn validate_arguments(configured: &[String], request: &[String]) -> Result<()> {
     let arguments = configured.iter().chain(request.iter());
     if configured.len() + request.len() > 128
@@ -210,6 +405,57 @@ mod tests {
     use super::*;
     use gcc_core::{ExecutionTarget, GameId, GameMetadata, PlatformId, ProviderGameId};
     use uuid::Uuid;
+
+    #[test]
+    fn candidate_process_poll_finds_and_rechecks_the_current_process() {
+        let executable = std::env::current_exe().unwrap();
+        let name = executable
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let candidates = vec![name];
+        let (pid, _) = wait_for_candidate_process(
+            &candidates,
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        )
+        .unwrap()
+        .expect("the test process should match its own executable");
+        assert_eq!(pid, std::process::id());
+        assert!(is_candidate_process_running(pid, &candidates).unwrap());
+        assert!(!is_candidate_process_running(0, &candidates).unwrap());
+    }
+
+    #[test]
+    fn candidate_process_poll_times_out_without_fabricating_a_process() {
+        let result = wait_for_candidate_process(
+            &["gcc-no-such-game-process.exe".into()],
+            Duration::from_millis(20),
+            Duration::from_millis(10),
+        )
+        .unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn candidate_process_poll_ignores_preexisting_processes() {
+        let processes = vec![
+            (100, vec!["game.exe".to_owned()]),
+            (101, vec!["other.exe".to_owned()]),
+        ];
+        let candidates = vec!["game.exe".to_owned()];
+        let normalized = normalize_candidates(&candidates);
+
+        assert_eq!(
+            find_candidate_process_in_snapshot(&processes, &normalized, &[100]),
+            None
+        );
+        assert_eq!(
+            find_candidate_process_in_snapshot(&processes, &normalized, &[]),
+            Some((100, "game.exe".to_owned()))
+        );
+    }
 
     fn game(action: LaunchAction) -> GameEntry {
         let provider_game_id = ProviderGameId::new(ProviderId::Manual, "test");

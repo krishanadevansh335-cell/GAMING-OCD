@@ -412,7 +412,7 @@ mod tests {
     async fn soundboard_routes_require_a_session_and_allow_bounded_upload_bodies() {
         let db = sqlx::PgPool::connect_lazy("postgres://gcc:gcc@127.0.0.1:1/test").unwrap();
         let (presence, _) = broadcast::channel(8);
-        let app = super::super::build_router(AppState { db, presence });
+        let app = super::super::build_router(AppState::new(db, presence));
         let room = Uuid::new_v4();
         let sound = Uuid::new_v4();
         for (method, path, body) in [

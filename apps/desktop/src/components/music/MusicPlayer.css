@@ -1,0 +1,60 @@
+.gcc-music-player { min-width: 0; padding: 22px 12px 4px 0; color: #f3f1ef; }
+.gcc-player-bar {
+  position: relative; display: flex; align-items: center; gap: clamp(9px, 1.4vw, 20px);
+  min-height: 92px; padding: 12px 26px 12px 0; border: 1px solid #ffffff35;
+  border-bottom: 5px solid #ffffff40; border-radius: 17px;
+  background: linear-gradient(110deg, #554b43e6, #353332e8);
+  box-shadow: 0 8px 24px #0003, inset 0 1px #ffffff12;
+  backdrop-filter: blur(18px);
+}
+.gcc-player-art {
+  position: relative; display: grid; place-items: center; flex: 0 0 clamp(62px, 8vw, 100px);
+  width: clamp(62px, 8vw, 100px); aspect-ratio: 1; margin: -28px 0 0 -1px;
+  overflow: hidden; border: 1px solid #ffffff65; border-radius: 14px;
+  color: #e5d8cd; background: #443e38; box-shadow: 0 5px 14px #0005;
+}
+.gcc-player-art img, .gcc-player-art-skeleton { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.gcc-player-art-skeleton { background: linear-gradient(100deg, #443e38 25%, #71645b 50%, #443e38 75%); background-size: 200% 100%; animation: gcc-player-shimmer 1.5s linear infinite; }
+@keyframes gcc-player-shimmer { to { background-position: -200% 0; } }
+.gcc-player-eq { display: flex; align-items: end; gap: 3px; height: 19px; flex: none; }
+.gcc-player-eq i { width: 4px; height: 100%; background: #ff7900; transform: scaleY(.55); transform-origin: bottom; }
+.gcc-player-eq.is-playing i { animation: gcc-player-eq .9s ease-in-out infinite alternate; }
+.gcc-player-eq i:nth-child(2) { animation-delay: -.3s; }
+.gcc-player-eq i:nth-child(3) { animation-delay: -.6s; }
+.gcc-player-eq i:nth-child(4) { animation-delay: -.2s; }
+@keyframes gcc-player-eq { to { transform: scaleY(1); } }
+.gcc-player-title { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.gcc-player-title strong, .gcc-player-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase; letter-spacing: .11em; }
+.gcc-player-title strong { font-size: clamp(12px, 1.5vw, 18px); font-weight: 600; }
+.gcc-player-title small { color: #bdb6b0; font-size: clamp(9px, 1vw, 12px); letter-spacing: .2em; }
+.gcc-player-controls { display: flex; align-items: center; gap: clamp(5px, 1vw, 13px); flex: none; }
+.gcc-player-controls button, .gcc-player-collapse { display: grid; place-items: center; color: #f1efec; }
+.gcc-player-controls button { width: 30px; height: 34px; border-radius: 8px; }
+.gcc-player-controls button:hover:not(:disabled) { background: #ffffff18; }
+.gcc-player-controls button:disabled { opacity: .55; cursor: not-allowed; }
+.gcc-player-collapse {
+  position: absolute; right: -12px; top: -17px; width: 38px; height: 38px;
+  border-radius: 50%; border: 1px solid #ffffff40; background: #45423f;
+  box-shadow: 0 3px 8px #0003; z-index: 1;
+}
+.gcc-player-seek {
+  position: absolute; bottom: 0; left: 0; width: 100%; height: 5px; margin: 0;
+  appearance: none; border-radius: 0 0 12px 12px; cursor: pointer;
+  background: linear-gradient(to right, #ff7900 var(--progress), #ffffff25 var(--progress));
+}
+.gcc-player-seek::-webkit-slider-thumb { appearance: none; width: 7px; height: 7px; border-radius: 50%; background: #ff7900; }
+.gcc-player-seek:disabled::-webkit-slider-thumb { opacity: 0; }
+.gcc-player-options { margin: 10px 0 0; color: #c6bdb5; font-size: 12px; }
+.gcc-player-options summary { cursor: pointer; }
+.gcc-player-extras { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.gcc-player-extras button[aria-pressed='true'] { color: #ff7900; }
+.gcc-player-extras input { width: 80px; accent-color: #ff7900; }
+.gcc-music-player :focus-visible { outline: 2px solid #ff9b46; outline-offset: 2px; }
+.gcc-music-dock { position: sticky; bottom: 12px; z-index: 10; margin: 16px auto 0; max-width: 620px; }
+@media (max-width: 480px) {
+  .gcc-player-bar { gap: 7px; padding-right: 12px; min-height: 66px; }
+  .gcc-player-controls { gap: 2px; }
+  .gcc-player-controls button { width: 24px; }
+  .gcc-player-eq { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .gcc-player-art-skeleton, .gcc-player-eq.is-playing i { animation: none; } }

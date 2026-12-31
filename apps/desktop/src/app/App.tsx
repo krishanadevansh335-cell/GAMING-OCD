@@ -1,12 +1,11 @@
+import { VoiceProvider } from '../features/voice/VoiceProvider';
 import React, { useEffect, useState } from 'react';
 import { Shell } from '../components/layout/Shell';
 import { useGameStore } from '../stores/useGameStore';
 import { HomePage } from '../pages/Home/HomePage';
 import { LibraryPage } from '../pages/Library/LibraryPage';
-import { CompatibilityPage } from '../pages/Compatibility/CompatibilityPage';
 import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
-import { useVoiceRoom } from '../features/voice/useVoiceRoom';
 import { StreamingPage } from '../pages/Streaming/StreamingPage';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
 import { isTauri } from '@tauri-apps/api/core';
@@ -15,39 +14,55 @@ import type { LaunchOutcome } from '../types/game';
 import { AccountGate } from '../components/communication/AccountGate';
 import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
+import { CommunicationPage } from '../pages/Communication/CommunicationPage';
+import { GameCenterPage } from '../pages/GameCenter/GameCenterPage';
+import { HudVoiceBridge } from '../components/communication/HudVoiceBridge';
+import { finishSessionPreset } from '../services/sessionPreset';
+import { prefetchGameCovers } from '../services/artwork';
+import { ensureAutomaticMetadata } from '../services/metadataRefresh';
+import { useAppearanceStore } from '../stores/useAppearanceStore';
+import { ConsolePage } from '../pages/Console/ConsolePage';
+import { useConsoleMode } from '../pages/Console/useConsoleMode';
+import { DialogProvider } from '../components/dialogs/DialogProvider';
+import { MusicPlayback } from '../components/music/MusicPlayback';
 import { UpdatePrompt } from '../components/common/UpdatePrompt';
 import { useUpdaterStore } from '../store/useUpdaterStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
-import { onlineVoice } from '../services/onlineVoice';
-import { DiscoverPage } from '../pages/Discover';
-import { SocialPage } from '../pages/Social';
-import { DownloadsPage } from '../pages/Downloads';
-import { AudioStudioPage } from '../pages/AudioStudio';
-import { CapturePage } from '../pages/Capture';
-import { CommunicationPage } from '../pages/Communication/CommunicationPage';
 
-export const App: React.FC = () => {
+const AppContent: React.FC = () => {
+  const consoleMode = useConsoleMode();
+  const autoCheckUpdates = usePreferencesStore(s => s.autoCheckUpdates);
+  const checkForUpdate = useUpdaterStore(s => s.checkForUpdate);
+  useEffect(() => { if (autoCheckUpdates) void checkForUpdate(); }, [autoCheckUpdates, checkForUpdate]);
   const [accountGateOpen, setAccountGateOpen] = useState(false);
+  const [backupNotice, setBackupNotice] = useState('');
   const { activeTab, loadGames } = useGameStore();
-  const voice = useVoiceRoom();
-  const [voiceRoomName, setVoiceRoomName] = useState('voice-duo');
+  const games = useGameStore(s => s.games);
+  const colorTheme = useAppearanceStore(s => s.theme);
+
+  useEffect(() => { document.documentElement.dataset.gccTheme = colorTheme; }, [colorTheme]);
   const account = useCommunicationStore(s => s.profile);
   const restoreAccount = useCommunicationStore(s => s.restore);
   const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
-  const autoCheckUpdates = usePreferencesStore(s => s.autoCheckUpdates);
-  const checkForUpdate = useUpdaterStore(s => s.checkForUpdate);
-
-  useEffect(() => {
-    if (onlineVoice && !account && voice.status !== 'disconnected') void voice.leave();
-  }, [account, voice.status, voice.leave]);
 
   useEffect(() => {
     loadGames();
   }, [loadGames]);
 
+  useEffect(() => { prefetchGameCovers(games); }, [games]);
+
+  const hasGames = games.length > 0;
   useEffect(() => {
-    if (autoCheckUpdates) void checkForUpdate();
-  }, [autoCheckUpdates, checkForUpdate]);
+    if (!isTauri() || !hasGames) return;
+    void ensureAutomaticMetadata().then(() => loadGames()).catch(() => {});
+  }, [hasGames, loadGames]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    const subscription = listen('library-metadata-updated', () => { void loadGames(); });
+    return () => { disposed = true; void subscription.then(stop => { if (disposed) stop(); }).catch(() => {}); };
+  }, [loadGames]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -62,11 +77,24 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listen<{ ok: boolean; error?: string }>('save-auto-backup-result', event => {
+      setBackupNotice(event.payload.ok ? 'Automatic save backup completed.' : `Automatic save backup failed: ${event.payload.error ?? 'Unknown error'}`);
+    }).then(fn => { if (disposed) fn(); else stop = fn; }).catch(() => {});
+    return () => { disposed = true; stop?.(); };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
     let disposed = false;
     void listen<LaunchOutcome>('game-launch-lifecycle', event => {
       const store = useGameStore.getState();
       store.updateLaunchLifecycle(event.payload);
+      if (event.payload.status === 'exited' || event.payload.status === 'failed') {
+        void finishSessionPreset(event.payload.game_id);
+      }
       if (event.payload.status === 'exited') void store.loadSessions();
     }).then(dispose => {
       if (disposed) dispose();
@@ -81,25 +109,19 @@ export const App: React.FC = () => {
   const renderActiveTab = () => {
     switch (activeTab) {
       case 'home':
-        return <HomePage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+        return <HomePage />;
+      case 'session':
+      case 'profiles':
+        return <GameCenterPage />;
       case 'library':
-        return <LibraryPage />;
-      case 'discover':
-        return <DiscoverPage />;
-      case 'social':
-        return <SocialPage />;
       case 'compatibility':
-        return <CompatibilityPage />;
-      case 'capture':
-        return <><CapturePage /><StreamingPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
-      case 'downloads':
-        return <DownloadsPage />;
+        return <LibraryPage />;
       case 'performance':
         return <PerformancePage />;
       case 'audio':
-        return <><AudioStudioPage /><AudioPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} /></>;
+        return <AudioPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'streaming':
-        return <StreamingPage voice={voice} roomName={voiceRoomName} setRoomName={setVoiceRoomName} />;
+        return <StreamingPage />;
       case 'settings':
         return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'communication':
@@ -110,11 +132,18 @@ export const App: React.FC = () => {
   };
 
   return <>
-    <Shell onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
-      {renderActiveTab()}
-    </Shell>
-    {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
     <UpdatePrompt />
+    <MusicPlayback />
+    <HudVoiceBridge />
+    {consoleMode.open ? <ConsolePage onExit={consoleMode.exit} notice={consoleMode.notice} /> : <Shell onEnterConsole={consoleMode.enter} onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+      {consoleMode.notice && <p role="status" className="gcc-alert">{consoleMode.notice}</p>}
+      {backupNotice && <div role="status" className="mb-3 rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">
+        {backupNotice} <button className="ml-2 underline" onClick={() => setBackupNotice('')}>Dismiss</button>
+      </div>}
+      {renderActiveTab()}
+    </Shell>}
+    {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
   </>;
 };
+export const App: React.FC = () => <DialogProvider><VoiceProvider><AppContent /></VoiceProvider></DialogProvider>;
 export default App;

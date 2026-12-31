@@ -1,5 +1,11 @@
 export type Platform = 'Steam' | 'Heroic' | 'Epic' | 'Gog' | 'Manual';
 
+export interface GameCollection {
+  id: number;
+  name: string;
+  game_ids: string[];
+}
+
 export interface Game {
   id: string;
   title: string;
@@ -14,6 +20,11 @@ export interface Game {
   launch_arguments: string[];
   legacy_ids: string[];
   banner_image?: string;
+  metadata?: {
+    cover_art?: string | null; background_art?: string | null; icon_art?: string | null;
+    description?: string | null; developer?: string | null; publisher?: string | null;
+    release_date?: string | null; genres?: string[]; source?: string | null; source_url?: string | null;
+  };
 }
 
 export interface LibraryScanResult {
@@ -28,6 +39,8 @@ export interface SystemStats {
   hostname: string;
   arch: string;
   active_game_mode: boolean;
+  bazzite?: boolean;
+  steam_gaming_mode?: boolean;
 }
 
 export type LaunchOutcome =

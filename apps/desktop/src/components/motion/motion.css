@@ -1,0 +1,159 @@
+/* ============================================================================
+ * GCC Motion Primitives — Gaming UI Animation System
+ * Inspired by MIT-licensed patterns from Magic UI, Fancy Components, Eldora UI
+ * Pure CSS + GPU-composited properties (transform, opacity) for low overhead.
+ * ============================================================================ */
+
+/* Magic UI–inspired Border Beam */
+.gcc-border-beam {
+  position: relative;
+  overflow: hidden;
+}
+
+.gcc-border-beam::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--beam-angle, 0deg),
+    transparent 0deg,
+    transparent 245deg,
+    var(--beam-color-from, #ff4d6d) 295deg,
+    var(--beam-color-to, #ffd166) 330deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: var(--beam-opacity, 0.78);
+  animation: gcc-beam-rotate var(--beam-duration, 9s) linear infinite;
+}
+
+@property --beam-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes gcc-beam-rotate {
+  from { --beam-angle: 0deg; }
+  to   { --beam-angle: 360deg; }
+}
+
+/* Magic UI + Eldora UI–inspired Cursor Spotlight Card */
+.gcc-spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.gcc-spotlight-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+  background: radial-gradient(
+    var(--spot-size, 320px) circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    var(--spot-color, rgba(255, 198, 206, 0.18)),
+    transparent 65%
+  );
+}
+
+.gcc-spotlight-card:hover::after {
+  opacity: 1;
+}
+
+/* Magic UI–inspired Shimmer Button */
+.gcc-shimmer-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    transform 180ms ease-out,
+    filter 180ms ease-out,
+    box-shadow 180ms ease-out;
+}
+
+.gcc-shimmer-btn::before {
+  content: '';
+  position: absolute;
+  inset: -40% -20%;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.36) 50%,
+    transparent 66%
+  );
+  transform: translateX(-120%);
+  animation: gcc-shimmer-sweep var(--shimmer-duration, 4.2s) ease-in-out infinite;
+}
+
+.gcc-shimmer-btn:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.03);
+  filter: brightness(1.08);
+}
+
+.gcc-shimmer-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+@keyframes gcc-shimmer-sweep {
+  0%   { transform: translateX(-120%); }
+  45%  { transform: translateX(120%); }
+  100% { transform: translateX(120%); }
+}
+
+/* Magic UI–inspired BlurFade Entrance */
+.gcc-blur-fade {
+  animation: gcc-blur-fade-in var(--bf-duration, 420ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bf-delay, 0ms) both;
+}
+
+@keyframes gcc-blur-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--bf-y, 12px)) scale(0.985);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+/* Fancy Components–inspired Magnetic Pull */
+.gcc-magnetic {
+  display: inline-flex;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Strict reduced-motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  .gcc-border-beam::before,
+  .gcc-shimmer-btn::before,
+  .gcc-blur-fade {
+    animation: none !important;
+  }
+  .gcc-blur-fade {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .gcc-spotlight-card::after,
+  .gcc-shimmer-btn,
+  .gcc-magnetic {
+    transition: none !important;
+  }
+  .gcc-shimmer-btn:hover:not(:disabled),
+  .gcc-shimmer-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+}

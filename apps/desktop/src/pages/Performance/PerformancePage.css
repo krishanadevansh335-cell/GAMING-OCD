@@ -1,0 +1,666 @@
+.gcc-performance-page {
+  --chart-color: #ff6b7a;
+  --perf-accent-soft: #f5d6cc;
+  --perf-glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.018));
+  --perf-glass-border: rgba(255, 255, 255, 0.14);
+  --perf-glass-border-hover: rgba(255, 214, 218, 0.38);
+  --perf-glow: rgba(232, 74, 80, 0.18);
+  --perf-glow-2: rgba(233, 187, 145, 0.14);
+}
+
+[data-theme="emerald"] .gcc-performance-page {
+  --chart-color: #34d399;
+  --perf-accent-soft: #b8f3da;
+  --perf-glass-border-hover: rgba(110, 231, 183, 0.36);
+  --perf-glow: rgba(52, 211, 153, 0.18);
+  --perf-glow-2: rgba(96, 165, 250, 0.14);
+}
+
+.gcc-performance-heading,
+.gcc-telemetry-label,
+.gcc-utility-detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gcc-performance-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+}
+
+.gcc-performance-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.gcc-telemetry-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--gcc-muted);
+  font-size: 11px;
+}
+
+.gcc-telemetry-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+
+/* Telemetry charts — strictly clipped so strokes never bleed over text */
+.gcc-telemetry-chart {
+  width: 100%;
+  height: 68px;
+  display: block;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.gcc-chart-grid {
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+
+.gcc-chart-line {
+  stroke: var(--chart-color);
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gcc-chart-fill {
+  fill: var(--chart-color);
+  opacity: 0.16;
+}
+
+.gcc-telemetry-caption {
+  display: block;
+  color: var(--gcc-muted);
+  font-size: 11px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* Live System Telemetry Bento Grid */
+.gcc-performance-page .gcc-live-bento {
+  container-type: inline-size;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-system-charts {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight {
+  grid-column: span 4;
+  min-width: 0;
+  border-radius: 22px;
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:first-child {
+  grid-column: span 5;
+  --chart-color: #ff6b7a;
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:nth-child(2) {
+  grid-column: span 3;
+  --chart-color: #f3bf7a;
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:nth-child(3) {
+  --chart-color: #b79eff;
+}
+
+[data-theme="emerald"] .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:first-child {
+  --chart-color: #34d399;
+}
+
+[data-theme="emerald"] .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:nth-child(2) {
+  --chart-color: #60a5fa;
+}
+
+[data-theme="emerald"] .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:nth-child(3) {
+  --chart-color: #a78bfa;
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-telemetry-panel {
+  height: 100%;
+  min-width: 0;
+  padding: clamp(16px, 1.5vw, 22px);
+  border: 1px solid var(--perf-glass-border);
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--chart-color), transparent 84%), transparent 68%),
+    var(--perf-glass-bg);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 28px rgba(8, 2, 6, 0.24);
+  transition: border-color 220ms ease, box-shadow 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gcc-performance-page .gcc-live-bento .gcc-telemetry-panel:hover {
+  border-color: var(--perf-glass-border-hover);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 14px 32px rgba(8, 2, 6, 0.32);
+  transform: translateY(-2px);
+}
+
+.gcc-live-bento .gcc-telemetry-label {
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3e4df;
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 0;
+}
+
+.gcc-live-bento .gcc-telemetry-label > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gcc-metric-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 1px solid color-mix(in srgb, var(--chart-color), transparent 62%);
+  border-radius: 11px;
+  color: var(--chart-color);
+  background: color-mix(in srgb, var(--chart-color), transparent 86%);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--chart-color), transparent 82%);
+}
+
+.gcc-telemetry-value {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(24px, 2.2vw, 36px);
+  font-weight: 750;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #fff6f2;
+  margin: 12px 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gcc-live-bento .gcc-telemetry-chart {
+  height: 76px;
+}
+
+.gcc-chart-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 8px;
+  color: rgba(236, 214, 210, 0.78);
+  font-size: 11px;
+  min-width: 0;
+}
+
+.gcc-chart-footer span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.gcc-chart-footer span:last-child {
+  font-variant-numeric: tabular-nums;
+  color: var(--chart-color);
+  white-space: nowrap;
+}
+
+/* GPU Detail Chips */
+.gcc-gpu-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gcc-gpu-details .gcc-utility-detail {
+  padding: 9px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  color: rgba(242, 224, 219, 0.86);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+/* Utilities Bento Row */
+.gcc-utility-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.gcc-utility-panel {
+  flex: 1 1 280px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.gcc-utility-panel > .space-y-2 {
+  margin-bottom: 8px;
+}
+
+.gcc-bento-utilities {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 14px;
+}
+
+.gcc-bento-utility {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 20px;
+  background: var(--perf-glass-bg);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(8, 2, 6, 0.18);
+  transition: border-color 200ms ease, transform 200ms ease;
+}
+
+.gcc-bento-utility:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.gcc-bento-utility h3 {
+  line-height: 1.4;
+}
+
+.gcc-bento-utility p {
+  overflow-wrap: anywhere;
+}
+
+/* ============================================================
+   FPS & Frametime Bento Section (overlap-proof grid layout)
+   ============================================================ */
+.gcc-performance-page .gcc-frame-panel {
+  container-type: inline-size;
+  padding: 20px 22px;
+  border: 1px solid var(--perf-glass-border);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--perf-glow-2), transparent 52%),
+    radial-gradient(ellipse at 0% 0%, var(--perf-glow), transparent 58%),
+    var(--perf-glass-bg);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 34px rgba(8, 2, 6, 0.24);
+}
+
+/* Hero FPS + live sparkline container — strict non-overlapping tracks */
+.gcc-fps-hero {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background:
+    radial-gradient(ellipse at 0% 50%, color-mix(in srgb, var(--chart-color), transparent 82%), transparent 56%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 28px rgba(8, 2, 6, 0.22);
+}
+
+.gcc-fps-live {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(196px, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px 24px;
+  padding: 18px 22px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gcc-fps-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.gcc-fps-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(242, 224, 219, 0.78);
+  white-space: nowrap;
+}
+
+.gcc-fps-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.gcc-fps-dot.is-live {
+  background: #4ade80;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.75);
+  animation: gcc-fps-pulse 1.9s ease-in-out infinite;
+}
+
+.gcc-fps-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(30px, 3vw, 44px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: #fff8f4;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.gcc-fps-value small {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chart-color);
+  line-height: 1;
+}
+
+.gcc-fps-sub {
+  font-size: 11px;
+  color: rgba(232, 210, 206, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gcc-fps-chart-wrap {
+  min-width: 0;
+  width: 100%;
+  padding: 10px 12px 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(12, 4, 9, 0.24);
+  overflow: hidden;
+}
+
+.gcc-fps-chart-wrap .gcc-telemetry-chart {
+  height: 74px;
+}
+
+.gcc-fps-chart-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: rgba(232, 210, 206, 0.68);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bento grid for the 7 frame-pacing metrics */
+.gcc-frame-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.gcc-frame-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--tile-accent, var(--chart-color)), transparent 88%), transparent 70%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.052), rgba(255, 255, 255, 0.014));
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  overflow: hidden;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.gcc-frame-tile:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--tile-accent, var(--chart-color)), transparent 54%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 8px 20px rgba(8, 2, 6, 0.26);
+}
+
+.gcc-frame-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gcc-frame-tile-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(236, 216, 212, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gcc-frame-tile-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tile-accent, var(--chart-color));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--tile-accent, var(--chart-color)), transparent 35%);
+  flex-shrink: 0;
+}
+
+.gcc-frame-tile-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: clamp(18px, 1.55vw, 22px);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #fff8f4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gcc-frame-tile-value small {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(232, 210, 206, 0.65);
+}
+
+.gcc-frametime-svg {
+  width: 100%;
+  height: 96px;
+  display: block;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.gcc-performance-details summary {
+  cursor: pointer;
+  color: rgba(236, 216, 212, 0.8);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 0;
+  transition: color 160ms ease;
+}
+
+.gcc-performance-details summary:hover {
+  color: #fff6f2;
+}
+
+/* Animations */
+@keyframes gcc-bento-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gcc-fps-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+.gcc-live-bento .gcc-telemetry-spotlight {
+  animation: gcc-bento-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.gcc-live-bento .gcc-telemetry-spotlight:nth-child(2) {
+  animation-delay: 55ms;
+}
+
+.gcc-live-bento .gcc-telemetry-spotlight:nth-child(3) {
+  animation-delay: 110ms;
+}
+
+.gcc-frame-tile {
+  animation: gcc-bento-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.gcc-frame-tile:nth-child(2) { animation-delay: 35ms; }
+.gcc-frame-tile:nth-child(3) { animation-delay: 70ms; }
+.gcc-frame-tile:nth-child(4) { animation-delay: 105ms; }
+.gcc-frame-tile:nth-child(5) { animation-delay: 140ms; }
+.gcc-frame-tile:nth-child(6) { animation-delay: 175ms; }
+.gcc-frame-tile:nth-child(7) { animation-delay: 210ms; }
+
+/* Responsive Container Breakpoints */
+@container (max-width: 760px) {
+  .gcc-performance-page .gcc-live-bento .gcc-system-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight,
+  .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:first-child,
+  .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:nth-child(2),
+  .gcc-performance-page .gcc-live-bento .gcc-telemetry-spotlight:nth-child(3) {
+    grid-column: span 1;
+  }
+  .gcc-bento-utilities {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container (max-width: 640px) {
+  .gcc-fps-live {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 16px;
+  }
+}
+
+@container (max-width: 470px) {
+  .gcc-performance-page .gcc-live-bento .gcc-system-charts {
+    grid-template-columns: 1fr;
+  }
+  .gcc-frame-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 800px) {
+  .gcc-performance-page .gcc-live-bento .gcc-system-charts {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gcc-live-bento .gcc-telemetry-spotlight,
+  .gcc-live-bento .gcc-telemetry-panel,
+  .gcc-frame-tile,
+  .gcc-fps-dot.is-live,
+  .gcc-telemetry-chart {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+
+/* Warm Frosted Beige polarity on Performance utility boxes & headings */
+.gcc-performance-page .gcc-bento-utility {
+  border-radius: 26px !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  background: var(--ph-capsule-bg) !important;
+  color: var(--ph-ink) !important;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.72), 0 14px 32px rgba(14, 3, 8, 0.24) !important;
+}
+
+.gcc-performance-page .gcc-bento-utility :is(h3, strong) {
+  color: var(--ph-ink) !important;
+}
+
+.gcc-performance-page .gcc-bento-utility p {
+  color: var(--ph-ink-soft) !important;
+}
+
+.gcc-performance-page .gcc-bento-utility .gcc-btn:not(.gcc-btn-primary) {
+  background: rgba(255, 250, 244, 0.72);
+  border-color: var(--ph-ink-line);
+  color: var(--ph-ink);
+}
+
+.gcc-performance-page .gcc-gpu-details .gcc-utility-detail {
+  background: var(--ph-capsule-bg) !important;
+  border-color: var(--ph-capsule-border) !important;
+  color: var(--ph-ink) !important;
+}
+
+.gcc-performance-page .gcc-gpu-details .gcc-telemetry-label {
+  color: var(--ph-ink) !important;
+}
+
+.gcc-performance-page .gcc-performance-heading h3 {
+  color: #fff6f2;
+}

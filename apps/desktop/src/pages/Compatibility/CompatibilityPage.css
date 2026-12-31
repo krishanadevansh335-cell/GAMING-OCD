@@ -1,0 +1,326 @@
+/* Transparent Liquid Glass Bento UI for Game Compatibility (standalone + embedded) */
+
+.gcc-compat-page {
+  container-type: inline-size;
+  gap: 18px;
+}
+
+.gcc-compat-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gcc-compat-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #ff99a5;
+  margin-bottom: 5px;
+}
+
+[data-theme="emerald"] .gcc-compat-kicker {
+  color: #6ee7b7;
+}
+
+.gcc-compat-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+}
+
+.gcc-compat-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px 17px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 238, 232, 0.2);
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--compat-accent, #ff6b7a), transparent 84%), transparent 68%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.015));
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 26px rgba(10, 3, 8, 0.22);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease;
+}
+
+.gcc-compat-stat:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--compat-accent, #ff6b7a), transparent 48%);
+}
+
+.gcc-compat-stat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(242, 224, 219, 0.8);
+}
+
+.gcc-compat-stat-value {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  color: #fff8f4;
+  font-variant-numeric: tabular-nums;
+}
+
+.gcc-compat-meter {
+  height: 4px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.gcc-compat-meter i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff5d73, #ffd166, #4ade80);
+  transform-origin: left;
+  animation: gcc-compat-grow 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes gcc-compat-grow {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+
+.gcc-compat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 12px;
+}
+
+.gcc-compat-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 238, 232, 0.2);
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--tier-color, rgba(255, 255, 255, 0.18)), transparent 86%), transparent 66%),
+    linear-gradient(150deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 26px rgba(10, 3, 8, 0.22);
+  overflow: hidden;
+  animation: gcc-compat-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--compat-index, 0) * 40ms);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 200ms ease;
+}
+
+@keyframes gcc-compat-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.gcc-compat-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(112deg, transparent 32%, rgba(255, 255, 255, 0.14) 50%, transparent 68%);
+  transform: translateX(-130%);
+  transition: transform 560ms ease-out;
+}
+
+.gcc-compat-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--tier-color, #ff8a96), transparent 46%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 14px 34px rgba(10, 3, 8, 0.32);
+}
+
+.gcc-compat-card:hover::after {
+  transform: translateX(130%);
+}
+
+.gcc-compat-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gcc-compat-monogram {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--tier-color, rgba(255, 224, 218, 0.3)), transparent 42%);
+  background:
+    radial-gradient(circle at 25% 20%, color-mix(in srgb, var(--tier-color, #ff6b7a), transparent 62%), transparent 70%),
+    rgba(24, 9, 16, 0.42);
+  color: #fff6f2;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  box-shadow: 0 6px 16px rgba(8, 2, 6, 0.28);
+}
+
+.gcc-compat-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff8f4;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gcc-compat-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.gcc-compat-tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid color-mix(in srgb, var(--tier-color, #94a3b8), transparent 45%);
+  background: color-mix(in srgb, var(--tier-color, #94a3b8), transparent 84%);
+  color: #fff8f4;
+}
+
+.gcc-compat-tier i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tier-color, #94a3b8);
+  box-shadow: 0 0 8px var(--tier-color, transparent);
+}
+
+.gcc-compat-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.gcc-compat-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 214, 216, 0.34);
+  background: linear-gradient(135deg, rgba(255, 77, 109, 0.28), rgba(255, 255, 255, 0.06));
+  color: #fff6f2;
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: transform 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.gcc-compat-check-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.03);
+  background: linear-gradient(135deg, rgba(255, 77, 109, 0.5), rgba(255, 209, 102, 0.22));
+  box-shadow: 0 6px 18px rgba(255, 77, 109, 0.34);
+}
+
+.gcc-compat-check-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@container (max-width: 520px) {
+  .gcc-compat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gcc-compat-card,
+  .gcc-compat-meter i {
+    animation: none !important;
+  }
+  .gcc-compat-card,
+  .gcc-compat-card::after,
+  .gcc-compat-stat,
+  .gcc-compat-check-btn {
+    transition: none !important;
+  }
+}
+
+
+/* =====================================================================
+ * Warm Frosted Beige & Crimson Poster Theme — Compatibility Matrix
+ * ===================================================================== */
+.gcc-compat-header h2 {
+  color: #fff8f4 !important;
+}
+
+.gcc-compat-header p {
+  color: rgba(244, 226, 218, 0.84) !important;
+}
+
+.gcc-compat-stat,
+.gcc-compat-card {
+  border-radius: 26px !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  background: var(--ph-capsule-bg) !important;
+  color: var(--ph-ink) !important;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.72), 0 14px 32px rgba(14, 3, 8, 0.24) !important;
+}
+
+.gcc-compat-stat-label,
+.gcc-compat-stat-value small,
+.gcc-compat-card-foot span {
+  color: var(--ph-ink-soft) !important;
+}
+
+.gcc-compat-stat-value,
+.gcc-compat-title {
+  color: var(--ph-ink) !important;
+}
+
+.gcc-compat-meter {
+  background: rgba(42, 16, 23, 0.14) !important;
+}
+
+.gcc-compat-monogram {
+  background: var(--ph-ink) !important;
+  color: #fff6ed !important;
+  border: 2px solid color-mix(in srgb, var(--tier-color, var(--ph-accent)), transparent 25%) !important;
+}
+
+.gcc-compat-tier {
+  color: var(--ph-ink) !important;
+  border-color: color-mix(in srgb, var(--tier-color, var(--ph-ink)), transparent 42%) !important;
+  background: color-mix(in srgb, var(--tier-color, var(--ph-ink)), transparent 82%) !important;
+}
+
+.gcc-compat-card-foot {
+  border-top-color: var(--ph-ink-line) !important;
+}
+
+.gcc-compat-check-btn {
+  background: var(--ph-accent) !important;
+  color: #fff8f4 !important;
+  border-color: transparent !important;
+  box-shadow: 0 6px 16px rgba(214, 45, 71, 0.34) !important;
+}

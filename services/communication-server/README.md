@@ -4,6 +4,10 @@ The communication service is a separate Rust process and PostgreSQL database. It
 
 ## Start locally
 
+On Windows, `pnpm communication:dev` initializes a loopback-only PostgreSQL development instance and starts the service. This opt-in command downloads a pinned portable PostgreSQL 16 runtime if needed. Development data and the Windows-protected database password are stored under `%LOCALAPPDATA%\Gaming-OCD\communication-dev`. Subsequent `pnpm tauri:dev` runs start the service automatically when the portable runtime is available. This setup is for local development. Packaged clients need a separately hosted communication service.
+
+Alternatively use Docker or an existing PostgreSQL server as described below.
+
 1. Copy `.env.example` to `.env` in the repository root and adjust values if needed. Defaults bind API and PostgreSQL to loopback only.
 2. Start PostgreSQL: `docker compose -f services/communication-server/docker-compose.yml up -d`
 3. From the repository root, run `cargo run -p communication-server`.
@@ -31,7 +35,19 @@ cargo test -p gcc-communication -p communication-server
 curl http://127.0.0.1:47832/v1/health
 ```
 
-To run the registration/login/profile/logout round-trip test against an isolated PostgreSQL database, set `TEST_DATABASE_URL` to that database and run `cargo test -p communication-server registration_login_profile_and_logout_round_trip`. The test creates and removes one uniquely named user. Without `TEST_DATABASE_URL`, that DB-backed test reports a skip; the other server tests do not require PostgreSQL.
+Database integration tests are ignored by default. Set `TEST_DATABASE_URL` to an isolated PostgreSQL database and run all of them with
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgres://gcc:gcc_local_dev@127.0.0.1:54329/gcc_communication'
+cargo test -p communication-server -- --ignored
+```
+
+These tests cover account sessions, two-client messaging, party invitations,
+single-use links, and account-scoped Steam confirmation. The Steam test seeds
+a verified callback result and does not contact Steam. Live OpenID and friend
+API verification still require a real Steam account and server configuration.
+The Communication PostgreSQL GitHub Actions workflow runs the same tests
+against an isolated PostgreSQL service.
 
 The two-client community/WebSocket integration test also needs an isolated PostgreSQL database:
 

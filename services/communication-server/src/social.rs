@@ -145,6 +145,38 @@ async fn user(db: &PgPool, headers: &HeaderMap) -> ApiResult<Uuid> {
     authenticated(db, headers).await
 }
 
+pub(crate) async fn can_see_presence(
+    db: &PgPool,
+    viewer: Uuid,
+    target: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if viewer == target {
+        return Ok(false);
+    }
+    sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM friendships f
+            WHERE f.state = 'accepted'
+              AND ((f.requester_id = $1 AND f.addressee_id = $2)
+                OR (f.requester_id = $2 AND f.addressee_id = $1))
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM user_blocks b
+            WHERE (b.blocker_id = $1 AND b.blocked_id = $2)
+               OR (b.blocker_id = $2 AND b.blocked_id = $1)
+        )
+        AND COALESCE((SELECT share_presence FROM privacy_settings WHERE user_id=$2), true)
+        "#,
+    )
+    .bind(viewer)
+    .bind(target)
+    .fetch_one(db)
+    .await
+}
+
 async fn role_permissions(
     db: &PgPool,
     community: Uuid,
@@ -1280,6 +1312,7 @@ async fn request_friend(
     Json(input): Json<FriendInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let u = user(&s.db, &h).await?;
+    crate::security::limit(&s.db, "friend_request", &u.to_string(), 30, 600).await?;
     validate_text(
         &input.username,
         3,
@@ -1310,8 +1343,30 @@ async fn request_friend(
 }
 async fn list_friends(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let u = user(&s.db, &h).await?;
-    let rows=sqlx::query("SELECT f.id,f.requester_id,f.addressee_id,f.state,other.username,p.display_name FROM friendships f JOIN users other ON other.id=CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END JOIN profiles p ON p.user_id=other.id WHERE (f.requester_id=$1 OR f.addressee_id=$1) AND f.state<>'blocked' ORDER BY f.updated_at DESC").bind(u).fetch_all(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not list friends."))?;
-    Ok(Json(Value::Array(rows.iter().map(|r|json!({"id":r.get::<Uuid,_>("id"),"requester_id":r.get::<Uuid,_>("requester_id"),"addressee_id":r.get::<Uuid,_>("addressee_id"),"state":r.get::<String,_>("state"),"username":r.get::<String,_>("username"),"display_name":r.get::<String,_>("display_name")})).collect())))
+    let rows=sqlx::query("SELECT f.id,f.requester_id,f.addressee_id,f.state,other.username,p.display_name,coalesce(ps.share_presence,true) AS share_presence FROM friendships f JOIN users other ON other.id=CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END JOIN profiles p ON p.user_id=other.id LEFT JOIN privacy_settings ps ON ps.user_id=other.id WHERE (f.requester_id=$1 OR f.addressee_id=$1) AND f.state<>'blocked' ORDER BY f.updated_at DESC").bind(u).fetch_all(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not list friends."))?;
+    let online_users = s.online_users();
+    Ok(Json(Value::Array(
+        rows.iter()
+            .map(|row| {
+                let requester_id = row.get::<Uuid, _>("requester_id");
+                let addressee_id = row.get::<Uuid, _>("addressee_id");
+                let other_id = if requester_id == u {
+                    addressee_id
+                } else {
+                    requester_id
+                };
+                json!({
+                    "id": row.get::<Uuid, _>("id"),
+                    "requester_id": requester_id,
+                    "addressee_id": addressee_id,
+                    "state": row.get::<String, _>("state"),
+                    "username": row.get::<String, _>("username"),
+                    "display_name": row.get::<String, _>("display_name"),
+                    "online": row.get::<String, _>("state") == "accepted" && row.get::<bool,_>("share_presence") && online_users.contains(&other_id),
+                })
+            })
+            .collect(),
+    )))
 }
 async fn accept_friend(
     State(s): State<AppState>,
@@ -1480,8 +1535,63 @@ async fn create_conversation(
 }
 async fn list_conversations(State(s): State<AppState>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let u = user(&s.db, &h).await?;
-    let rows=sqlx::query("SELECT c.id,c.kind,c.title,c.created_at,(SELECT count(*) FROM messages m WHERE m.conversation_id=c.id AND m.deleted_at IS NULL AND m.created_at>coalesce(cm.last_read_at,cm.joined_at)) AS unread FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id WHERE cm.user_id=$1 AND NOT EXISTS (SELECT 1 FROM conversation_members other JOIN user_blocks b ON (b.blocker_id=$1 AND b.blocked_id=other.user_id) OR (b.blocker_id=other.user_id AND b.blocked_id=$1) WHERE c.kind='direct' AND other.conversation_id=c.id AND other.user_id<>$1) ORDER BY c.created_at DESC").bind(u).fetch_all(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not list conversations."))?;
-    Ok(Json(Value::Array(rows.iter().map(|r|json!({"id":r.get::<Uuid,_>("id"),"kind":r.get::<String,_>("kind"),"title":r.get::<Option<String>,_>("title"),"created_at":r.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),"unread":r.get::<i64,_>("unread")})).collect())))
+    let rows = sqlx::query(
+        r#"
+        SELECT c.id, c.kind, c.title, c.created_at,
+               ARRAY(
+                   SELECT p.display_name
+                   FROM conversation_members other_members
+                   JOIN profiles p ON p.user_id = other_members.user_id
+                   WHERE other_members.conversation_id = c.id
+                     AND other_members.user_id <> $1
+                   ORDER BY p.display_name
+               ) AS other_names,
+               (
+                   SELECT count(*)
+                   FROM messages m
+                   WHERE m.conversation_id = c.id
+                     AND m.deleted_at IS NULL
+                     AND m.created_at > coalesce(cm.last_read_at, cm.joined_at)
+               ) AS unread
+        FROM conversations c
+        JOIN conversation_members cm ON cm.conversation_id = c.id
+        WHERE cm.user_id = $1
+          AND NOT EXISTS (
+              SELECT 1
+              FROM conversation_members blocked_member
+              JOIN user_blocks b
+                ON (b.blocker_id = $1 AND b.blocked_id = blocked_member.user_id)
+                OR (b.blocker_id = blocked_member.user_id AND b.blocked_id = $1)
+              WHERE c.kind = 'direct'
+                AND blocked_member.conversation_id = c.id
+                AND blocked_member.user_id <> $1
+          )
+        ORDER BY c.created_at DESC
+        "#,
+    )
+    .bind(u)
+    .fetch_all(&s.db)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not list conversations.",
+        )
+    })?;
+    Ok(Json(Value::Array(
+        rows.iter()
+            .map(|row| {
+                json!({
+                    "id": row.get::<Uuid, _>("id"),
+                    "kind": row.get::<String, _>("kind"),
+                    "title": row.get::<Option<String>, _>("title"),
+                    "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+                    "unread": row.get::<i64, _>("unread"),
+                    "other_names": row.get::<Vec<String>, _>("other_names"),
+                })
+            })
+            .collect(),
+    )))
 }
 async fn conversation_member(db: &PgPool, c: Uuid, u: Uuid) -> ApiResult<()> {
     let member =
@@ -1615,6 +1725,7 @@ async fn create_invite(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let c = id(&raw)?;
     let u = user(&s.db, &h).await?;
+    crate::security::limit(&s.db, "community_invite_create", &u.to_string(), 30, 600).await?;
     require_community(&s.db, c, u, INVITE).await?;
     if input
         .expires_in_seconds
@@ -1658,6 +1769,7 @@ async fn accept_invite(
     h: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let u = user(&s.db, &h).await?;
+    crate::security::limit(&s.db, "community_invite_accept", &u.to_string(), 60, 600).await?;
     if code.len() != 48 {
         return Err(ApiError(
             StatusCode::NOT_FOUND,

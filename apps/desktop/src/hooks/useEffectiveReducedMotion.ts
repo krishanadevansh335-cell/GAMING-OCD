@@ -1,38 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useReducedMotion } from 'motion/react';
-import { usePreferencesStore } from '../store/usePreferencesStore';
-
-/**
- * Returns whether animations should be reduced or paused.
- * Respects user preference, OS reduced-motion setting, and hidden/minimized window state.
- */
-export function useEffectiveReducedMotion(): {
-  reducedMotion: boolean;
-  isWindowHidden: boolean;
-} {
-  const osReduced = useReducedMotion() ?? false;
-  const reducedMotionMode = usePreferencesStore((s) => s.reducedMotionMode);
-  const [isWindowHidden, setIsWindowHidden] = useState(
-    typeof document !== 'undefined' ? document.hidden : false,
-  );
-
+export function useEffectiveReducedMotion() {
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden);
   useEffect(() => {
-    const handleVisibility = () => {
-      setIsWindowHidden(document.hidden);
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(query.matches || document.hidden);
+    query.addEventListener('change', update);
+    document.addEventListener('visibilitychange', update);
+    return () => { query.removeEventListener('change', update); document.removeEventListener('visibilitychange', update); };
   }, []);
-
-  const userReduced =
-    reducedMotionMode === 'reduced'
-      ? true
-      : reducedMotionMode === 'full'
-        ? false
-        : osReduced;
-
-  return {
-    reducedMotion: userReduced || isWindowHidden,
-    isWindowHidden,
-  };
+  return { reducedMotion };
 }

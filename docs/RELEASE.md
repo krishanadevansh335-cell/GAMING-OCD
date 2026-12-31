@@ -1,27 +1,21 @@
-# Release guide
+# Windows release readiness
 
-## Foundation release
+## Current packaging workflow
 
-The initial display/release version is `0.0.01`; its tag is `v0.0.01`. Package manifests use valid SemVer `0.0.1`, since SemVer forbids a leading zero in a numeric component. `.github/workflows/release-windows.yml` builds Windows NSIS bundles on a tag and creates a **draft** GitHub Release. A maintainer must verify the artifacts and publish the draft.
+`.github/workflows/release-windows.yml` builds the Windows application, MSI and NSIS installers on a `v*` tag or manual workflow run. It uploads installers and SHA-256 checksums as workflow artifacts. It does not publish a GitHub Release or install updates automatically.
 
-## Before enabling signed updates
+Before building, `scripts/Test-WindowsRelease.ps1` checks that Rust, pnpm and Tauri versions agree, verifies the PresentMon SHA-256 and Intel Authenticode signature, and checks that all bundled notices exist. After packaging, it checks the MSI and NSIS outputs and writes `SHA256SUMS.txt`.
 
-1. Replace `OWNER/REPOSITORY` in the Tauri updater endpoint with the actual public repository.
-2. Generate a real updater signing key using the official Tauri CLI on a secure machine. Do not commit the private key.
-3. Put the private key and optional key password in the protected GitHub `release` environment as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-4. Put only the matching public key in `apps/desktop/src-tauri/tauri.conf.json`.
-5. Confirm the updater manifest is produced and signatures verify before publishing any release.
-6. Review and pin third-party GitHub Actions to commit SHAs before production use; current action references are readable version tags and are not production-pinned.
+## Signing and updates
 
-The placeholder public key and endpoint intentionally prevent a functioning updater until configured. Tauri updater artifacts are enabled in bundle configuration. Never distribute an unsigned update package or bypass signature verification. Automatic installation, user prompts, progress, and restart controls remain future interface work.
+The installers currently have no GCC publisher signature. A trusted Windows code-signing certificate and protected signing key are required before claiming verified publisher identity or distributing signed installers.
 
-## Draft release checks
+Automatic desktop updates are not configured. Enabling Tauri updates requires a permanent updater signing key, its matching public key, a public endpoint for signed update manifests, and a tested update prompt and recovery flow. Keep the private key outside source control. Do not publish updates until signature verification has been tested.
 
-- Confirm `VERSION`, the `v0.0.01` tag, and normalized `0.0.1` Cargo/pnpm/Tauri metadata agree.
-- Run the frontend and Rust checks documented in `DEVELOPMENT.md`.
-- Build and install the Windows bundle on a clean Windows 10/11 environment.
-- Verify launch, navigation and placeholder labelling.
-- Verify update signatures with the configured public key.
-- Inspect the draft release artifacts before publishing.
+## Release checks
 
-Desktop updates are independent from the Docker API image. The central API is not required by the desktop app.
+- Run the Windows release workflow and download the MSI, NSIS installer and checksum file.
+- Install on a clean Windows 10/11 account and verify launch, upgrade, uninstall and user data preservation.
+- Verify OBS, local credentials, library database and recording paths after installation and upgrade.
+- Review installer signatures and checksums before publishing.
+- Keep Linux/Bazzite packaging and runtime checks in its later platform milestone.

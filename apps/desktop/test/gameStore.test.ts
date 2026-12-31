@@ -51,6 +51,7 @@ describe('game store lifecycle', () => {
     let resolveLaunch!: (outcome: { status: 'running'; game_id: string; game_title: string; process: { pid: number; launch_token: string }; session_id: string; tracking_error: null }) => void;
     bridge.launchGame.mockImplementation(() => new Promise(resolve => { resolveLaunch = resolve; }));
     const launch = useGameStore.getState().launchCurrentGame('game-1');
+    await vi.waitFor(() => expect(bridge.launchGame).toHaveBeenCalledOnce());
     const running = {
       status: 'running' as const,
       game_id: 'game-1',

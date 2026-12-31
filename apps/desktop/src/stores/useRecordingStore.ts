@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { readAudioPreferences } from '../services/audioPreferences';
+import { canQueueRecordingBytes, writeRecordingBlob } from '../services/recordingChunks';
 
 interface RecordingState {
   recording: boolean;
@@ -37,7 +39,8 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       streams.push(display);
       let mic: MediaStream | undefined;
       if (microphone) {
-        mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const input = readAudioPreferences().input;
+        mic = await navigator.mediaDevices.getUserMedia({ audio: input ? { deviceId: { exact: input } } : true });
         streams.push(mic);
       }
       const audioTracks = [...display.getAudioTracks(), ...(mic?.getAudioTracks() ?? [])];
@@ -59,18 +62,26 @@ export const useRecordingStore = create<RecordingState>((set, get) => ({
       fileId = file.id;
       writes = Promise.resolve();
       writeError = '';
+      let pendingBytes = 0;
       recorder = next;
       next.ondataavailable = event => {
         if (!event.data.size) return;
+        if (writeError) return;
+        if (!canQueueRecordingBytes(pendingBytes, event.data.size)) {
+          writeError = 'Disk writes could not keep up with recording. The saved file may be incomplete.';
+          if (next.state !== 'inactive') next.stop();
+          return;
+        }
+        pendingBytes += event.data.size;
         const id = file.id;
         writes = writes.then(async () => {
           if (writeError) return;
-          const bytes = new Uint8Array(await event.data.arrayBuffer());
-          await invoke('append_recording_file', bytes, { headers: { 'x-recording-id': id } });
+          await writeRecordingBlob(event.data, bytes =>
+            invoke('append_recording_file', bytes, { headers: { 'x-recording-id': id } }));
         }).catch(error => {
           writeError = String(error);
           if (next.state !== 'inactive') next.stop();
-        });
+        }).finally(() => { pendingBytes -= event.data.size; });
       };
       next.onerror = () => {
         writeError = 'The recording encoder reported an error.';

@@ -276,9 +276,9 @@ mod tests {
         assert_eq!(
             format_api_error(
                 reqwest::StatusCode::BAD_REQUEST,
-                r#"{"error":"Password must contain 12–128 characters."}"#
+                r#"{"error":"Password must contain 8–128 characters."}"#
             ),
-            "HTTP 400 Bad Request: Password must contain 12–128 characters."
+            "HTTP 400 Bad Request: Password must contain 8–128 characters."
         );
     }
 

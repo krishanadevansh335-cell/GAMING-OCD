@@ -699,6 +699,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "gcc-communication",
+ "hmac",
  "rand 0.8.8",
  "reqwest",
  "serde",
@@ -1566,6 +1567,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "flate2",
  "futures-util",
  "gcc-communication",
  "gcc-core",
@@ -1576,12 +1578,14 @@ dependencies = [
  "gcc-routing",
  "gcc-telemetry",
  "keyring",
+ "platform-linux",
  "platform-windows",
  "qrcode",
  "quircs",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
@@ -1591,6 +1595,7 @@ dependencies = [
  "tokio-tungstenite 0.28.0",
  "uuid",
  "webview2-com",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1671,6 +1676,7 @@ version = "0.1.0"
 dependencies = [
  "gcc-core",
  "gcc-game-mode",
+ "platform-linux",
  "platform-windows",
  "uuid",
 ]
@@ -1680,8 +1686,10 @@ name = "gcc-library"
 version = "0.1.0"
 dependencies = [
  "gcc-core",
+ "reqwest",
  "serde",
  "serde_json",
+ "tokio",
  "uuid",
 ]
 
@@ -3919,6 +3927,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

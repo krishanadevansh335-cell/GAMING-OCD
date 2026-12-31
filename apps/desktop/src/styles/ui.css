@@ -1,0 +1,56 @@
+/* shadcn-style primitives, themed for GCC's existing glass surfaces. */
+:where(.gcc-ui-card) {
+  min-width: 0;
+  border: 1px solid #ffffff26;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #ffffff0c, #ffffff03 65%, #e84b5810);
+  box-shadow: inset 0 1px 0 #ffffff16, 0 8px 24px #10030928;
+}
+.gcc-ui-card-title { font-weight: 650; letter-spacing: -.025em; }
+.gcc-ui-card-description { color: var(--gcc-muted, #c4a7aa); font-size: .875rem; }
+.gcc-ui-badge {
+  display: inline-flex; align-items: center; gap: 5px; width: fit-content;
+  border: 1px solid #ffffff24; border-radius: 999px; padding: 3px 9px;
+  font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap;
+  color: #e8d2d2; background: #ffffff0b;
+}
+.gcc-ui-badge.is-live { color: #9deac3; border-color: #4ade8045; background: #4ade8014; }
+.gcc-ui-badge.is-outline { background: transparent; }
+.gcc-ui-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 38px; padding: 0 15px; border-radius: 999px; border: 1px solid #ffffff30;
+  color: #fff2ee; background: #ffffff0e; font-size: 13px; font-weight: 600;
+  transition: background .18s ease, border-color .18s ease, box-shadow .2s ease, transform .2s ease;
+}
+.gcc-ui-button.is-primary {
+  background: linear-gradient(135deg, #f04b61, #b92340); border-color: #ffb3bf62;
+  box-shadow: inset 0 1px 0 #ffffff38, 0 5px 16px #b9234038;
+}
+.gcc-ui-button.is-ghost { background: transparent; border-color: transparent; }
+.gcc-ui-button.size-sm { min-height: 30px; padding: 0 10px; }
+.gcc-ui-button.size-icon { width: 38px; padding: 0; }
+.gcc-ui-button:hover:not(:disabled) { border-color: #ff9da77a; box-shadow: 0 5px 16px #10030940; transform: translateY(-1px); }
+.gcc-ui-button:active:not(:disabled) { transform: scale(.97); }
+.gcc-ui-button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Give telemetry its own compact bento surface. */
+.gcc-system-charts .gcc-telemetry-panel {
+  position: relative; overflow: hidden; border-radius: 18px;
+  background: radial-gradient(ellipse at 0 0, #f36b7920, transparent 65%),
+    linear-gradient(145deg, #ffffff0c, #37141b35);
+}
+.gcc-system-charts .gcc-telemetry-panel:nth-child(2) {
+  background: radial-gradient(ellipse at 0 0, #e8ac6120, transparent 65%), linear-gradient(145deg, #ffffff0c, #37141b35);
+}
+.gcc-system-charts .gcc-telemetry-panel:nth-child(3) {
+  background: radial-gradient(ellipse at 0 0, #a78bfa20, transparent 65%), linear-gradient(145deg, #ffffff0c, #37141b35);
+}
+.gcc-telemetry-panel .gcc-ui-card-header { margin-bottom: 4px; }
+.gcc-dashboard .gcc-dash-panel-head .gcc-ui-card-title { display: flex; align-items: center; gap: 8px; }
+@media (min-width: 1350px) {
+  .gcc-dashboard .gcc-dash-panels { grid-template-columns: 1fr 1.18fr .96fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gcc-ui-button { transition: none; }
+  .gcc-ui-button:hover:not(:disabled), .gcc-ui-button:active:not(:disabled) { transform: none; }
+}

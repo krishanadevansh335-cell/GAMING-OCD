@@ -1,8 +1,9 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
-export const onlineVoice = import.meta.env.VITE_VOICE_MODE === 'online';
+export const onlineVoice = true;
 export interface OnlineVoiceRoom {
   id: string;
+  squadId: string;
   roomName: string;
   name: string;
   participants: Array<{ identity: string; name: string }>;
@@ -13,7 +14,7 @@ export async function requestOnlineVoice<T>(roomId?: string): Promise<T> {
   try {
     return await invoke<T>('online_voice_request', { roomId: roomId ?? null });
   } catch (error) {
-    if (roomId && typeof error === 'string' &&
+    if (typeof error === 'string' &&
       (error === 'Voice connection failed.' || error.startsWith('Voice temporarily unavailable;'))) {
       throw new Error('Voice service is temporarily unavailable. Try joining again.');
     }

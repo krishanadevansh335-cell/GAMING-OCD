@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod frame_monitor;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HardwareMetrics {
     pub cpu_usage_percent: f32,

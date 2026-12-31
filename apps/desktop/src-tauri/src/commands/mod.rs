@@ -1,13 +1,22 @@
+pub mod artwork;
 pub mod audio;
-pub mod push_to_talk;
-#[cfg(windows)]
-pub mod screen_capture;
-pub mod loopback_poc;
 pub mod communication;
+pub mod compatibility;
+pub mod frames;
 pub mod games;
+pub mod hud;
+pub mod loopback_poc;
+pub mod music;
 pub mod performance;
+pub mod presets;
+pub mod profiles;
+pub mod push_to_talk;
 pub mod recording;
 pub mod rooms;
 pub mod routing;
+pub mod saves;
+#[cfg(windows)]
+pub mod screen_capture;
+pub mod session_recovery;
 pub mod streaming;
 pub mod system;

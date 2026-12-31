@@ -20,19 +20,69 @@ use gcc_communication::{
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
-use std::{env, net::SocketAddr};
+use std::{
+    collections::HashMap,
+    env,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
 
-mod voice;
+mod party_invitations;
+mod security;
 mod social;
+mod steam_social;
+mod voice;
+mod squad_voice;
 mod soundboard;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) db: PgPool,
     pub(crate) presence: broadcast::Sender<ServerEvent>,
+    connections: Arc<Mutex<HashMap<Uuid, usize>>>,
+}
+impl AppState {
+    fn new(db: PgPool, presence: broadcast::Sender<ServerEvent>) -> Self {
+        Self {
+            db,
+            presence,
+            connections: Arc::default(),
+        }
+    }
+
+    fn connection_opened(&self, user_id: Uuid) -> bool {
+        let Ok(mut connections) = self.connections.lock() else {
+            return false;
+        };
+        let count = connections.entry(user_id).or_default();
+        *count = count.saturating_add(1);
+        *count == 1
+    }
+
+    fn connection_closed(&self, user_id: Uuid) -> bool {
+        let Ok(mut connections) = self.connections.lock() else {
+            return false;
+        };
+        let Some(count) = connections.get_mut(&user_id) else {
+            return false;
+        };
+        if *count > 1 {
+            *count -= 1;
+            return false;
+        }
+        connections.remove(&user_id);
+        true
+    }
+
+    fn online_users(&self) -> Vec<Uuid> {
+        self.connections
+            .lock()
+            .map(|connections| connections.keys().copied().collect())
+            .unwrap_or_default()
+    }
 }
 #[derive(Debug)]
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) &'static str);
@@ -56,22 +106,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPool::connect(&url).await?;
     sqlx::migrate!().run(&db).await?;
     let (presence, _) = broadcast::channel(512);
-    let app = build_router(AppState { db, presence });
-    let bind = env::var("GCC_COMMUNICATION_BIND").unwrap_or_else(|_| {
-        env::var("PORT").map(|port| format!("0.0.0.0:{port}"))
-            .unwrap_or_else(|_| "127.0.0.1:47832".into())
+    let cleanup_db = db.clone();
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            timer.tick().await;
+            if sqlx::query("DELETE FROM security_rate_limits WHERE resets_at<=now()")
+                .execute(&cleanup_db)
+                .await
+                .is_err()
+            {
+                tracing::warn!("Could not clean expired security rate limits");
+            }
+            let _ = sqlx::query("DELETE FROM steam_openid_nonces WHERE expires_at<=now()")
+                .execute(&cleanup_db)
+                .await;
+            let _ = sqlx::query("DELETE FROM steam_link_attempts WHERE expires_at<=now()")
+                .execute(&cleanup_db)
+                .await;
+        }
     });
-    let addr: SocketAddr = bind.parse()?;
+    let app = build_router(AppState::new(db, presence));
+    let addr: SocketAddr = env::var("GCC_COMMUNICATION_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:47832".into())
+        .parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "communication server listening");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
 fn build_router(state: AppState) -> Router {
     Router::new()
-        .merge(voice::router())
-        .merge(soundboard::router())
         .route(
             "/v1/health",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
@@ -82,12 +152,31 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/me", get(get_profile).patch(update_profile))
         .route("/v1/events", get(websocket))
         .merge(social::routes())
+        .merge(party_invitations::routes())
+        .merge(steam_social::routes())
+        .merge(voice::routes())
+        .merge(squad_voice::router())
+        .merge(soundboard::router())
+        .merge(security::routes())
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(SetResponseHeaderLayer::if_not_present(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
             axum::http::HeaderValue::from_static("nosniff"),
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|p| p.as_str())
+                    .unwrap_or("unmatched");
+                tracing::info_span!("http_request", method = %request.method(), route = %route)
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::rate_auth,
+        ))
         .with_state(state)
 }
 
@@ -103,10 +192,10 @@ fn validate_credentials(c: &Registration) -> ApiResult<()> {
             "Username must be 3–32 letters, numbers, _ or -.",
         ));
     }
-    if !(12..=128).contains(&c.password.len()) {
+    if !(8..=128).contains(&c.password.chars().count()) {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Password must be 12–128 characters.",
+            "Password must be 8–128 characters.",
         ));
     }
     Ok(())
@@ -133,34 +222,6 @@ fn validate_email(email: &str) -> ApiResult<String> {
 }
 fn token_hash(t: &str) -> Vec<u8> {
     Sha256::digest(t.as_bytes()).to_vec()
-}
-
-// Bound memory-intensive password work without blocking Tokio's I/O workers.
-async fn password_work<F, T>(work: F) -> ApiResult<T>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    static SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    let permit = SLOTS.get_or_init(|| tokio::sync::Semaphore::new(4)).try_acquire()
-        .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, "Authentication is busy. Try again shortly."))?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        work()
-    }).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Authentication failed."))
-}
-// Per-identifier protection supplements the public reverse proxy's IP limits.
-fn allow_auth_attempt(identifier: &str) -> bool {
-    use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
-    static ATTEMPTS: OnceLock<Mutex<HashMap<Vec<u8>, (Instant, u32)>>> = OnceLock::new();
-    let Ok(mut attempts) = ATTEMPTS.get_or_init(Default::default).lock() else { return false; };
-    let now = Instant::now();
-    attempts.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
-    let key = token_hash(&identifier.trim().to_ascii_lowercase());
-    if attempts.len() >= 10000 && !attempts.contains_key(&key) { return false; }
-    let entry = attempts.entry(key).or_insert((now, 0));
-    entry.1 += 1;
-    entry.1 <= 20
 }
 fn create_token() -> String {
     use rand::RngCore;
@@ -208,15 +269,29 @@ async fn register(
 ) -> ApiResult<(StatusCode, Json<AuthResponse>)> {
     validate_credentials(&c)?;
     let email = validate_email(&c.email)?;
-    if !allow_auth_attempt(&email) {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later."));
-    }
     let username = c.username.trim().to_ascii_lowercase();
-    let password = c.password.clone();
-    let hash = password_work(move || {
+    let permit = security::password_permit()?;
+    let password = c.password;
+    let hash = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let salt = SaltString::generate(&mut OsRng);
-        Argon2::default().hash_password(password.as_bytes(), &salt).map(|hash| hash.to_string())
-    }).await?.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Could not hash password."))?;
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string())
+    })
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not hash password.",
+        )
+    })?
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not hash password.",
+        )
+    })?;
     let id = Uuid::new_v4();
     let mut tx =
         s.db.begin()
@@ -256,40 +331,52 @@ async fn login(
     State(s): State<AppState>,
     Json(c): Json<Credentials>,
 ) -> ApiResult<Json<AuthResponse>> {
-    if c.password.len() > 128 || c.email_or_username.trim().len() > 254 {
+    if c.password.chars().count() > 128 || c.email_or_username.trim().len() > 254 {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
         ));
     }
     let identity = c.email_or_username.trim().to_ascii_lowercase();
-    if !allow_auth_attempt(&identity) {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later."));
-    }
+    security::limit(&s.db, "login_identity", &identity, 12, 900).await?;
     let row = sqlx::query("SELECT id,password_hash,disabled_at FROM users WHERE lower(username)=$1 OR lower(email)=$1")
         .bind(identity)
         .fetch_optional(&s.db)
         .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?
-        .ok_or(ApiError(
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?;
+    let stored_hash: String = row.as_ref().map(|r| r.get("password_hash")).unwrap_or_else(||
+        "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into());
+    let permit = security::password_permit()?;
+    let verified = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        PasswordHash::new(&stored_hash).is_ok_and(|parsed| {
+            Argon2::default()
+                .verify_password(c.password.as_bytes(), &parsed)
+                .is_ok()
+        })
+    })
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not verify password.",
+        )
+    })?;
+    let Some(row) = row else {
+        security::audit(&s.db, None, "login_failed").await;
+        return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
-        ))?;
-    let stored_hash: String = row.get("password_hash");
-    if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some() {
-        return Err(ApiError(StatusCode::UNAUTHORIZED, "Invalid username or password."));
-    }
-    let password = c.password;
-    let verified = password_work(move || {
-        PasswordHash::new(&stored_hash).is_ok_and(|parsed|
-            Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
-    }).await?;
-    if !verified {
+        ));
+    };
+    if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some() || !verified {
+        security::audit(&s.db, Some(row.get("id")), "login_failed").await;
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "Invalid username or password.",
         ));
     }
+    security::audit(&s.db, Some(row.get("id")), "login_succeeded").await;
     auth_response(&s.db, row.get("id")).await
 }
 pub(crate) async fn authenticated(db: &PgPool, headers: &HeaderMap) -> ApiResult<Uuid> {
@@ -323,6 +410,7 @@ async fn logout(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Stat
                 "Could not revoke session.",
             )
         })?;
+    security::audit(&s.db, Some(id), "logout").await;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn get_profile(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Profile>> {
@@ -407,15 +495,37 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
     let mut presence_events = s.presence.subscribe();
     let mut heartbeat_deadline = tokio::time::interval(std::time::Duration::from_secs(15));
     let mut last_heartbeat = std::time::Instant::now();
-    let _ = s.presence.send(ServerEvent::Presence {
-        user_id: user_id.to_string(),
-        online: true,
-    });
-    let _ =
-        sqlx::query("INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_online')")
-            .bind(user_id)
-            .execute(&s.db)
-            .await;
+    if s.connection_opened(user_id) {
+        let _ = s.presence.send(ServerEvent::Presence {
+            user_id: user_id.to_string(),
+            online: true,
+        });
+        let _ = sqlx::query(
+            "INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_online')",
+        )
+        .bind(user_id)
+        .execute(&s.db)
+        .await;
+    }
+    for online_user in s.online_users() {
+        if online_user != user_id
+            && social::can_see_presence(&s.db, user_id, online_user)
+                .await
+                .unwrap_or(false)
+        {
+            let event = ServerEvent::Presence {
+                user_id: online_user.to_string(),
+                online: true,
+            };
+            if socket
+                .send(Message::Text(serde_json::to_string(&event).unwrap().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
     loop {
         tokio::select! {
             message = socket.recv() => match message {
@@ -438,28 +548,39 @@ async fn websocket_session(mut socket: WebSocket, s: AppState) {
             },
             event = presence_events.recv() => if let Ok(event) = event {
                 let visible = match &event {
+                    ServerEvent::Soundboard { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
                     ServerEvent::Social { recipients, .. } => recipients.iter().any(|recipient| recipient == &user_id.to_string()),
-                    ServerEvent::Soundboard { recipients, .. } => {
-                        if authenticated(&s.db, &headers).await.is_err() { break; }
-                        recipients.iter().any(|recipient| recipient == &user_id.to_string())
-                    },
+                    ServerEvent::Presence { user_id: other, .. } => {
+                        match Uuid::parse_str(other) {
+                            Ok(other_id) if other_id != user_id => social::can_see_presence(&s.db, user_id, other_id).await.unwrap_or(false),
+                            _ => false,
+                        }
+                    }
                     _ => true,
                 };
-                if visible { let _ = socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await; }
+                if visible && authenticated(&s.db, &headers).await.is_err() { break; }
+                if visible && socket.send(Message::Text(serde_json::to_string(&event).unwrap().into())).await.is_err() {
+                    break;
+                }
             },
-            _ = heartbeat_deadline.tick() => if last_heartbeat.elapsed() > std::time::Duration::from_secs(60) { break; }
+            _ = heartbeat_deadline.tick() => {
+                if last_heartbeat.elapsed() > std::time::Duration::from_secs(60)
+                    || authenticated(&s.db, &headers).await.is_err() { break; }
+            }
         }
     }
-    let _ = s.presence.send(ServerEvent::Presence {
-        user_id: user_id.to_string(),
-        online: false,
-    });
-    let _ = sqlx::query(
-        "INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_offline')",
-    )
-    .bind(user_id)
-    .execute(&s.db)
-    .await;
+    if s.connection_closed(user_id) {
+        let _ = s.presence.send(ServerEvent::Presence {
+            user_id: user_id.to_string(),
+            online: false,
+        });
+        let _ = sqlx::query(
+            "INSERT INTO security_events(user_id,event_type) VALUES($1,'presence_offline')",
+        )
+        .bind(user_id)
+        .execute(&s.db)
+        .await;
+    }
 }
 
 #[cfg(test)]
@@ -497,6 +618,24 @@ mod tests {
     }
 
     #[test]
+    fn registration_accepts_eight_to_128_password_characters() {
+        for (password, valid) in [
+            ("1234567".to_owned(), false),
+            ("12345678".to_owned(), true),
+            ("é".repeat(8), true),
+            ("a".repeat(128), true),
+            ("a".repeat(129), false),
+        ] {
+            let credentials = Registration {
+                username: "player".into(),
+                email: "player@example.com".into(),
+                password,
+            };
+            assert_eq!(validate_credentials(&credentials).is_ok(), valid);
+        }
+    }
+
+    #[test]
     fn stored_token_is_one_way_hashed_and_random() {
         let first = create_token();
         let second = create_token();
@@ -506,12 +645,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn presence_stays_online_until_the_last_session_disconnects() {
+        let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
+            .unwrap();
+        let (presence, _) = broadcast::channel(8);
+        let state = AppState::new(db, presence);
+        let user_id = Uuid::new_v4();
+
+        assert!(state.connection_opened(user_id));
+        assert!(!state.connection_opened(user_id));
+        assert_eq!(state.online_users(), vec![user_id]);
+        assert!(!state.connection_closed(user_id));
+        assert_eq!(state.online_users(), vec![user_id]);
+        assert!(state.connection_closed(user_id));
+        assert!(state.online_users().is_empty());
+    }
+
+    #[tokio::test]
     async fn protected_profile_api_rejects_requests_without_a_session() {
         use tower::ServiceExt;
         let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
             .unwrap();
         let (presence, _) = broadcast::channel(8);
-        let response = build_router(AppState { db, presence })
+        let response = build_router(AppState::new(db, presence))
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/v1/me")
@@ -529,7 +685,7 @@ mod tests {
         let db = PgPool::connect_lazy("postgres://gcc:gcc_local_dev@127.0.0.1:1/gcc_communication")
             .unwrap();
         let (presence, _) = broadcast::channel(8);
-        let app = build_router(AppState { db, presence });
+        let app = build_router(AppState::new(db, presence));
         let id = "00000000-0000-0000-0000-000000000001";
         let community = format!("/v1/communities/{id}");
         let channel = format!("/v1/channels/{id}");
@@ -589,6 +745,46 @@ mod tests {
             ("GET", "/v1/reports", "{}"),
             ("PATCH", report.as_str(), r#"{"status":"closed"}"#),
             ("GET", "/v1/notifications", "{}"),
+            ("GET", "/v1/party-invitations", "{}"),
+            ("GET", "/v1/parties", "{}"),
+            (
+                "POST",
+                "/v1/parties/00000000-0000-0000-0000-000000000001/voice-token",
+                "{}",
+            ),
+            ("GET", "/v1/steam/link", "{}"),
+            ("POST", "/v1/steam/link/start", "{}"),
+            ("POST", "/v1/steam/link/confirm", r#"{"code":"test"}"#),
+            ("DELETE", "/v1/steam/link", "{}"),
+            ("GET", "/v1/steam/friends", "{}"),
+            ("GET", "/v1/friend-links", "{}"),
+            ("POST", "/v1/friend-links", "{}"),
+            ("POST", "/v1/friend-links/accept", r#"{"code":"test"}"#),
+            (
+                "DELETE",
+                "/v1/friend-links/00000000-0000-0000-0000-000000000001",
+                "{}",
+            ),
+            (
+                "POST",
+                "/v1/party-invitations",
+                r#"{"recipient_id":"00000000-0000-0000-0000-000000000001"}"#,
+            ),
+            (
+                "POST",
+                "/v1/party-invitations/00000000-0000-0000-0000-000000000001/accept",
+                "{}",
+            ),
+            (
+                "POST",
+                "/v1/party-invitations/00000000-0000-0000-0000-000000000001/decline",
+                "{}",
+            ),
+            (
+                "DELETE",
+                "/v1/party-invitations/00000000-0000-0000-0000-000000000001",
+                "{}",
+            ),
             ("POST", notification.as_str(), "{}"),
             ("GET", "/v1/notification-preferences", "{}"),
             (
@@ -629,13 +825,10 @@ mod tests {
         let db = PgPool::connect(&database_url).await.unwrap();
         sqlx::migrate!().run(&db).await.unwrap();
         let (presence, _) = broadcast::channel(16);
-        let app = build_router(AppState {
-            db: db.clone(),
-            presence,
-        });
+        let app = build_router(AppState::new(db.clone(), presence));
         let username = format!("t_{}", &Uuid::new_v4().simple().to_string()[..20]);
         let email = format!("{username}@example.test");
-        let password = "Correct-Horse-42-Orange";
+        let password = "test1234";
         let response = app
             .clone()
             .oneshot(
@@ -678,10 +871,7 @@ mod tests {
         tokio::spawn(async move {
             let _ = axum::serve(
                 listener,
-                build_router(AppState {
-                    db: websocket_db,
-                    presence,
-                }),
+                build_router(AppState::new(websocket_db, presence)),
             )
             .await;
         });
@@ -811,7 +1001,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            let _ = axum::serve(listener, build_router(AppState { db, presence })).await;
+            let _ = axum::serve(listener, build_router(AppState::new(db, presence))).await;
         });
         let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/v1/events"))
             .await
@@ -858,11 +1048,38 @@ mod tests {
         let second_name = format!("msg_b_{}", &Uuid::new_v4().simple().to_string()[..10]);
         let (first_id, first_token) = make_user(&db, &first_name).await;
         let (second_id, second_token) = make_user(&db, &second_name).await;
+        assert!(!social::can_see_presence(&db, first_id, second_id)
+            .await
+            .unwrap());
+        sqlx::query(
+            "INSERT INTO friendships(id,requester_id,addressee_id,state) VALUES($1,$2,$3,'accepted')",
+        )
+        .bind(Uuid::new_v4())
+        .bind(first_id)
+        .bind(second_id)
+        .execute(&db)
+        .await
+        .unwrap();
+        assert!(social::can_see_presence(&db, first_id, second_id)
+            .await
+            .unwrap());
+        sqlx::query("INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2)")
+            .bind(first_id)
+            .bind(second_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(!social::can_see_presence(&db, first_id, second_id)
+            .await
+            .unwrap());
+        sqlx::query("DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2")
+            .bind(first_id)
+            .bind(second_id)
+            .execute(&db)
+            .await
+            .unwrap();
         let (presence, _) = broadcast::channel(64);
-        let app = build_router(AppState {
-            db: db.clone(),
-            presence,
-        });
+        let app = build_router(AppState::new(db.clone(), presence));
         async fn request(
             app: axum::Router,
             method: &str,
@@ -894,6 +1111,35 @@ mod tests {
                 serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
             )
         }
+        let (status, conversation) = request(
+            app.clone(),
+            "POST",
+            "/v1/conversations",
+            Some(&first_token),
+            serde_json::json!({"user_ids":[second_id.to_string()]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, conversations) = request(
+            app.clone(),
+            "GET",
+            "/v1/conversations",
+            Some(&first_token),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let listed_conversation = conversations
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == conversation["id"])
+            .expect("new direct conversation should be listed");
+        assert!(listed_conversation["other_names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == &serde_json::Value::String(second_name.clone())));
         let (status, community) = request(
             app.clone(),
             "POST",
@@ -1023,9 +1269,12 @@ mod tests {
     #[test]
     fn database_migrations_are_embedded_and_ordered() {
         let migrations = sqlx::migrate!().iter().collect::<Vec<_>>();
-        assert_eq!(migrations.len(), 6);
-        for (index, migration) in migrations.iter().enumerate() {
-            assert_eq!(migration.version, index as i64 + 1);
-        }
+        assert_eq!(migrations.len(), 9);
+        assert_eq!(migrations[0].version, 1);
+        assert_eq!(migrations[1].version, 2);
+        assert_eq!(migrations[2].version, 3);
+        assert_eq!(migrations[3].version, 4);
+        assert_eq!(migrations[4].version, 5);
+        assert_eq!(migrations[5].version, 6);
     }
 }

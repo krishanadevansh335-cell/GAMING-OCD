@@ -134,6 +134,7 @@ pub struct GameMetadata {
     pub genres: Vec<String>,
     pub cover_art: Option<String>,
     pub background_art: Option<String>,
+    pub icon_art: Option<String>,
     pub source: Option<String>,
     pub source_url: Option<String>,
     pub updated_at: Option<String>,
@@ -162,6 +163,8 @@ pub struct GameEntry {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCapabilities {
     pub discover_installed: bool,
+    #[serde(default)]
+    pub discover_owned: bool,
     pub launch: bool,
     pub import_manual_game: bool,
     pub metadata: bool,

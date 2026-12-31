@@ -57,7 +57,7 @@ fn save_token(token: &str) -> Result<(), String> {
                 *cached = Some(token.to_owned());
             }
             set_storage_warning(Some(format!(
-                "The OS credential store is unavailable. You can keep using this session until GAMING-OCD closes; you may need to sign in again next time. ({error})"
+                "The OS credential store is unavailable. You can keep using this session until ONYX LUNCHER closes; you may need to sign in again next time. ({error})"
             )));
         }
     }

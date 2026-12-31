@@ -1,0 +1,431 @@
+/* Vibrant, theme-adaptive Liquid Glass styles for Game Launcher (LibraryPage).
+   Uses compositor-only transform/opacity animations and respects reduced motion. */
+
+.gcc-lib-page {
+  animation: gcc-lib-fade 280ms ease-out both;
+}
+
+@keyframes gcc-lib-fade {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.gcc-lib-hero {
+  background:
+    radial-gradient(ellipse 68% 90% at 88% 18%, rgba(255, 108, 124, 0.24), transparent 64%),
+    linear-gradient(150deg, rgba(255, 232, 224, 0.2) 0%, rgba(86, 24, 42, 0.26) 55%, rgba(255, 208, 198, 0.12) 100%);
+  border: 1px solid rgba(255, 238, 232, 0.34);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.44),
+    inset 0 0 32px rgba(255, 224, 214, 0.08),
+    0 22px 52px rgba(10, 3, 8, 0.34);
+  backdrop-filter: blur(32px) saturate(185%) brightness(1.08);
+  -webkit-backdrop-filter: blur(32px) saturate(185%) brightness(1.08);
+}
+
+[data-theme='emerald'] .gcc-lib-hero,
+.theme-emerald .gcc-lib-hero {
+  background:
+    radial-gradient(ellipse 68% 90% at 88% 18%, rgba(0, 214, 143, 0.22), transparent 64%),
+    radial-gradient(ellipse 52% 80% at 14% 88%, rgba(16, 185, 129, 0.12), transparent 65%),
+    linear-gradient(145deg, rgba(12, 37, 26, 0.78), rgba(5, 9, 7, 0.88));
+  border-color: rgba(167, 243, 208, 0.18);
+}
+
+.gcc-lib-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 238, 232, 0.3);
+  background: linear-gradient(150deg, rgba(255, 232, 224, 0.18) 0%, rgba(78, 22, 38, 0.26) 55%, rgba(255, 208, 198, 0.1) 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 212, 206, 0.14),
+    inset 0 0 24px rgba(255, 224, 214, 0.08),
+    0 18px 42px rgba(10, 3, 8, 0.34);
+  backdrop-filter: blur(30px) saturate(180%) brightness(1.06);
+  -webkit-backdrop-filter: blur(30px) saturate(180%) brightness(1.06);
+  transition: transform 200ms ease-out, border-color 200ms ease-out, box-shadow 200ms ease-out;
+  animation: gcc-lib-card-in 320ms ease-out both;
+}
+
+@keyframes gcc-lib-card-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.gcc-lib-card:nth-child(2) { animation-delay: 40ms; }
+.gcc-lib-card:nth-child(3) { animation-delay: 80ms; }
+.gcc-lib-card:nth-child(4) { animation-delay: 120ms; }
+.gcc-lib-card:nth-child(5) { animation-delay: 160ms; }
+.gcc-lib-card:nth-child(6) { animation-delay: 200ms; }
+
+.gcc-lib-card:hover {
+  transform: translateY(-4px) scale(1.012);
+  border-color: rgba(232, 74, 80, 0.58);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 16px 38px rgba(10, 3, 8, 0.5), 0 0 0 1px rgba(232, 74, 80, 0.28);
+}
+
+.gcc-lib-card-art img {
+  transition: transform 320ms ease-out;
+}
+
+.gcc-lib-card:hover .gcc-lib-card-art img {
+  transform: scale(1.06);
+}
+
+.gcc-lib-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #ff5468, #c92a42);
+  color: #fff8f0;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 18px rgba(201, 42, 66, 0.36);
+  transition: transform 160ms ease-out, filter 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.gcc-lib-play:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.03);
+  filter: brightness(1.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 10px 24px rgba(232, 74, 80, 0.45);
+}
+
+.gcc-lib-play:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.gcc-lib-pill {
+  border-radius: 999px;
+  border: 1px solid rgba(243, 223, 197, 0.14);
+  background: rgba(24, 10, 15, 0.62);
+  color: #d8c2b4;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: transform 160ms ease-out, border-color 160ms ease-out, background 160ms ease-out, color 160ms ease-out;
+}
+
+.gcc-lib-pill:hover {
+  color: #fff8f0;
+  border-color: rgba(243, 223, 197, 0.32);
+}
+
+.gcc-lib-pill.is-active {
+  background: linear-gradient(135deg, rgba(232, 74, 80, 0.34), rgba(146, 33, 56, 0.42));
+  border-color: rgba(255, 118, 128, 0.62);
+  color: #fff8f0;
+  box-shadow: 0 4px 14px rgba(232, 74, 80, 0.24);
+}
+
+.gcc-lib-control {
+  border-radius: 999px;
+  border: 1px solid rgba(255, 238, 232, 0.28);
+  background: rgba(255, 232, 224, 0.14);
+  color: #fff6ed;
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.gcc-lib-control:focus {
+  outline: none;
+  border-color: rgba(232, 74, 80, 0.72);
+  box-shadow: 0 0 0 2px rgba(232, 74, 80, 0.24);
+}
+
+.gcc-lib-session-box {
+  border-radius: 24px;
+  border: 1px solid rgba(255, 238, 232, 0.3);
+  background: linear-gradient(150deg, rgba(255, 232, 224, 0.16), rgba(74, 20, 36, 0.24));
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gcc-lib-page,
+  .gcc-lib-card {
+    animation: none !important;
+  }
+  .gcc-lib-card,
+  .gcc-lib-card-art img,
+  .gcc-lib-play,
+  .gcc-lib-pill,
+  .gcc-lib-control {
+    transition: none !important;
+  }
+  .gcc-lib-card:hover,
+  .gcc-lib-card:hover .gcc-lib-card-art img,
+  .gcc-lib-play:hover:not(:disabled) {
+    transform: none !important;
+  }
+}
+
+
+/* =====================================================================
+ * Enhanced Installed Games & Card Animations (LibraryPage)
+ * ===================================================================== */
+.gcc-lib-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid rgba(255, 224, 218, 0.14);
+}
+
+.gcc-lib-section-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4ade80, #34d399);
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.8);
+  animation: gcc-lib-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes gcc-lib-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  50%      { transform: scale(1.28); opacity: 1; }
+}
+
+.gcc-lib-count-pill {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 218, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff2eb;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.gcc-lib-card {
+  animation: gcc-lib-card-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  animation-delay: calc(var(--card-index, 0) * 48ms) !important;
+}
+
+.gcc-lib-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(114deg, transparent 30%, rgba(255, 255, 255, 0.16) 50%, transparent 70%);
+  transform: translateX(-130%);
+  transition: transform 560ms ease-out;
+}
+
+.gcc-lib-card:hover::after {
+  transform: translateX(130%);
+}
+
+.gcc-lib-card.is-installed {
+  border-color: rgba(255, 228, 222, 0.34);
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(255, 93, 115, 0.12), transparent 58%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.085), rgba(255, 224, 218, 0.025) 60%, rgba(255, 255, 255, 0.04));
+}
+
+.gcc-lib-card.is-installed:hover {
+  transform: translateY(-6px) scale(1.018);
+  border-color: rgba(255, 130, 148, 0.72);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    0 20px 44px rgba(10, 3, 8, 0.52),
+    0 0 0 1px rgba(255, 77, 109, 0.32);
+}
+
+.gcc-lib-card.is-uninstalled {
+  opacity: 0.9;
+}
+
+.gcc-lib-card.is-uninstalled:hover {
+  opacity: 1;
+}
+
+.gcc-lib-ready-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  background: rgba(16, 42, 28, 0.68);
+  backdrop-filter: blur(8px);
+  color: #bbf7d0;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.gcc-lib-ready-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #4ade80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.8);
+}
+
+.gcc-lib-art-play {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 214, 220, 0.65);
+  background: linear-gradient(135deg, rgba(255, 93, 115, 0.9), rgba(180, 24, 54, 0.92));
+  color: #fff8f4;
+  box-shadow: 0 10px 26px rgba(180, 24, 54, 0.6);
+  opacity: 0;
+  transform: scale(0.78) translateY(8px);
+  transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  cursor: pointer;
+}
+
+.gcc-lib-card:hover .gcc-lib-art-play {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+.gcc-lib-art-play:hover {
+  transform: scale(1.1) !important;
+}
+
+.gcc-lib-fav {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease, box-shadow 180ms ease;
+}
+
+.gcc-lib-fav:hover {
+  transform: scale(1.16);
+  color: #fda4af;
+}
+
+.gcc-lib-fav.is-fav {
+  border-color: rgba(251, 113, 133, 0.55);
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.42);
+}
+
+.gcc-lib-session-box > div {
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.gcc-lib-session-box > div:hover {
+  background: rgba(255, 255, 255, 0.05);
+  transform: translateX(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gcc-lib-section-dot,
+  .gcc-lib-card {
+    animation: none !important;
+  }
+  .gcc-lib-card::after,
+  .gcc-lib-art-play,
+  .gcc-lib-fav,
+  .gcc-lib-session-box > div {
+    transition: none !important;
+  }
+}
+
+
+/* =====================================================================
+ * Warm Frosted Beige & Crimson Poster Theme — Game Launcher
+ * ===================================================================== */
+.gcc-lib-hero {
+  border-radius: 34px !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  background: var(--ph-capsule-bg) !important;
+  color: var(--ph-ink) !important;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.74), 0 18px 42px rgba(14, 3, 8, 0.3) !important;
+}
+
+.gcc-lib-hero h1 {
+  color: var(--ph-ink) !important;
+}
+
+.gcc-lib-hero p {
+  color: var(--ph-ink-soft) !important;
+}
+
+.gcc-lib-hero .text-\[\#ff8a96\] {
+  color: var(--ph-accent) !important;
+}
+
+.gcc-lib-control {
+  background: rgba(246, 236, 226, 0.86) !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  color: var(--ph-ink) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), 0 6px 16px rgba(14, 3, 8, 0.18) !important;
+}
+
+.gcc-lib-control::placeholder {
+  color: var(--ph-ink-soft) !important;
+}
+
+.gcc-lib-pill {
+  background: rgba(246, 236, 226, 0.78) !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  color: var(--ph-ink) !important;
+}
+
+.gcc-lib-pill.is-active {
+  background: var(--ph-accent) !important;
+  border-color: var(--ph-accent) !important;
+  color: #fff8f4 !important;
+  box-shadow: 0 6px 16px rgba(214, 45, 71, 0.36) !important;
+}
+
+.gcc-lib-card {
+  background: var(--ph-capsule-bg) !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  color: var(--ph-ink) !important;
+  border-radius: 28px !important;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.7), 0 14px 32px rgba(14, 3, 8, 0.28) !important;
+}
+
+.gcc-lib-card h3 {
+  color: var(--ph-ink) !important;
+}
+
+.gcc-lib-card p,
+.gcc-lib-card button.text-\[\#bfa79a\] {
+  color: var(--ph-ink-soft) !important;
+}
+
+.gcc-lib-card button.text-\[\#f3dfc5\] {
+  color: var(--ph-accent) !important;
+}
+
+.gcc-lib-card .border-white\/10 {
+  border-color: var(--ph-ink-line) !important;
+}
+
+.gcc-lib-session-box {
+  background: var(--ph-capsule-bg) !important;
+  border: 1px solid var(--ph-capsule-border) !important;
+  color: var(--ph-ink) !important;
+  border-radius: 28px !important;
+}
+
+.gcc-lib-session-box p.text-neutral-100,
+.gcc-lib-session-box p.text-neutral-200 {
+  color: var(--ph-ink) !important;
+}
+
+.gcc-lib-session-box p.text-neutral-500 {
+  color: var(--ph-ink-soft) !important;
+}
+
+.gcc-lib-section-head h2 {
+  color: #fff6f2 !important;
+}

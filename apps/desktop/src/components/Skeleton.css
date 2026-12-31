@@ -1,0 +1,7 @@
+.gcc-skeleton { display: block; border-radius: 6px; height: 12px; background: linear-gradient(105deg, #54232c 25%, #80404b 48%, #54232c 70%); background-size: 220% 100%; animation: gcc-skeleton-shimmer 1.6s linear infinite; }
+.gcc-skeleton.is-pixel { border-radius: 0; clip-path: polygon(6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px), 0 6px, 6px 6px); }
+@keyframes gcc-skeleton-shimmer { to { background-position: -220% 0; } }
+.gcc-skeleton-card { overflow: hidden; border: 1px solid #67353a; border-radius: 16px; background: #310e16; }
+.gcc-skeleton-card-art { width: 100%; height: auto; aspect-ratio: 2 / 1; }
+.gcc-skeleton-card-copy { display: grid; gap: 9px; padding: 16px; }
+@media (prefers-reduced-motion: reduce) { .gcc-skeleton { animation: none; } }
