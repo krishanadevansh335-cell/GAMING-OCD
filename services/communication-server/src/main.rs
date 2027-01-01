@@ -30,14 +30,14 @@ use tokio::sync::broadcast;
 use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
 
+mod game_activity;
 mod party_invitations;
 mod security;
 mod social;
+mod soundboard;
+mod squad_voice;
 mod steam_social;
 mod voice;
-mod squad_voice;
-mod soundboard;
-mod game_activity;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -150,7 +150,10 @@ fn build_router(state: AppState) -> Router {
             get(|State(state): State<AppState>| async move {
                 match sqlx::query("SELECT 1").execute(&state.db).await {
                     Ok(_) => (StatusCode::OK, Json(serde_json::json!({"status":"ok"}))),
-                    Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status":"unavailable"}))),
+                    Err(_) => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(serde_json::json!({"status":"unavailable"})),
+                    ),
                 }
             }),
         )

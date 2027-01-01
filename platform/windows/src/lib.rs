@@ -12,11 +12,11 @@ extern crate self as windows_core;
 #[doc(hidden)]
 pub use windows::core::*;
 #[cfg(windows)]
-pub mod loopback_poc;
-#[cfg(windows)]
 pub mod audio_mixer;
 pub mod config;
 pub mod execution_context;
+#[cfg(windows)]
+pub mod loopback_poc;
 pub mod mumble;
 pub mod nvapi;
 pub mod power;

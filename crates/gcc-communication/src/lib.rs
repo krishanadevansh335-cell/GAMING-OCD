@@ -220,15 +220,13 @@ impl CommunicationClient {
 
 fn request_error(url: &str, error: reqwest::Error) -> String {
     if error.is_connect() || error.is_timeout() {
-        let local = reqwest::Url::parse(url).ok().is_some_and(|url| {
-            matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-        });
+        let local = reqwest::Url::parse(url)
+            .ok()
+            .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
         if local {
             return "The account service is offline. For local development, run pnpm communication:dev, then try again.".into();
         }
-        format!(
-            "The account service is unavailable. Check your connection and try again."
-        )
+        format!("The account service is unavailable. Check your connection and try again.")
     } else {
         format!("Communication service request failed: {error}")
     }

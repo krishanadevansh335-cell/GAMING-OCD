@@ -17,8 +17,8 @@ use windows_capture::window::Window;
 const MAX_WIDTH: u32 = 1920;
 const MAX_HEIGHT: u32 = 1080;
 pub const SHARED_BUFFER_HEADER_BYTES: usize = 32;
-pub const SHARED_BUFFER_BYTES: usize = SHARED_BUFFER_HEADER_BYTES
-    + (MAX_WIDTH as usize * MAX_HEIGHT as usize * 4);
+pub const SHARED_BUFFER_BYTES: usize =
+    SHARED_BUFFER_HEADER_BYTES + (MAX_WIDTH as usize * MAX_HEIGHT as usize * 4);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,13 +84,19 @@ struct ResizeBuffer {
 }
 
 fn resize_axis(input: u32, output: u32, stride: usize) -> Vec<(usize, usize, u32)> {
-    (0..output).map(|index| {
-        let position = (((index as f64 + 0.5) * input as f64 / output as f64) - 0.5)
-            .clamp(0.0, (input - 1) as f64);
-        let first = position as u32;
-        let second = (first + 1).min(input - 1);
-        (first as usize * stride, second as usize * stride, ((position - first as f64) * 256.0) as u32)
-    }).collect()
+    (0..output)
+        .map(|index| {
+            let position = (((index as f64 + 0.5) * input as f64 / output as f64) - 0.5)
+                .clamp(0.0, (input - 1) as f64);
+            let first = position as u32;
+            let second = (first + 1).min(input - 1);
+            (
+                first as usize * stride,
+                second as usize * stride,
+                ((position - first as f64) * 256.0) as u32,
+            )
+        })
+        .collect()
 }
 
 #[inline]
@@ -113,16 +119,24 @@ impl ResizeBuffer {
         if self.dimensions != dimensions {
             self.columns = resize_axis(width, out_width, 4);
             self.rows = resize_axis(height, out_height, stride);
-            self.pixels.resize(out_width as usize * out_height as usize * 4, 0);
+            self.pixels
+                .resize(out_width as usize * out_height as usize * 4, 0);
             self.dimensions = dimensions;
         }
         let row_bytes = out_width as usize * 4;
-        let resize_rows = |output: &mut [u8], rows: &[(usize, usize, u32)], columns: &[(usize, usize, u32)]| {
+        let resize_rows = |output: &mut [u8],
+                           rows: &[(usize, usize, u32)],
+                           columns: &[(usize, usize, u32)]| {
             let pixel = |offset: usize| {
-                u32::from_le_bytes(source[offset..offset + 4].try_into().expect("validated RGBA bounds"))
+                u32::from_le_bytes(
+                    source[offset..offset + 4]
+                        .try_into()
+                        .expect("validated RGBA bounds"),
+                )
             };
             for (row, &(above, below, vertical)) in output.chunks_exact_mut(row_bytes).zip(rows) {
-                for (pixel_out, &(left, right, horizontal)) in row.chunks_exact_mut(4).zip(columns) {
+                for (pixel_out, &(left, right, horizontal)) in row.chunks_exact_mut(4).zip(columns)
+                {
                     let top = blend_rgba(pixel(above + left), pixel(above + right), horizontal);
                     let bottom = blend_rgba(pixel(below + left), pixel(below + right), horizontal);
                     pixel_out.copy_from_slice(&blend_rgba(top, bottom, vertical).to_le_bytes());
@@ -174,7 +188,11 @@ impl GraphicsCaptureApiHandler for NativeCapture {
         let source = frame.buffer().map_err(|error| error.to_string())?;
         let pixels = source.as_nopadding_buffer(&mut self.unpadded);
 
-        let (limit_width, limit_height) = if self.full_hd { (1920, 1080) } else { (1280, 720) };
+        let (limit_width, limit_height) = if self.full_hd {
+            (1920, 1080)
+        } else {
+            (1280, 720)
+        };
         let scale = (limit_width as f64 / src_width as f64)
             .min(limit_height as f64 / src_height as f64)
             .min(1.0);
@@ -185,7 +203,8 @@ impl GraphicsCaptureApiHandler for NativeCapture {
         let output_pixels = if out_width == src_width && out_height == src_height {
             pixels
         } else {
-            self.resize.scale(pixels, (src_width, src_height, out_width, out_height))?
+            self.resize
+                .scale(pixels, (src_width, src_height, out_width, out_height))?
         };
         let resize_wall_ns = resize_wall_start.elapsed().as_nanos() as u64;
         let resize_cpu_100ns = current_thread_cpu_100ns().saturating_sub(resize_cpu_start);
@@ -199,7 +218,11 @@ impl GraphicsCaptureApiHandler for NativeCapture {
             ptr::write_volatile(header.cast::<u32>(), 0);
             ptr::copy_nonoverlapping((out_width as u32).to_le_bytes().as_ptr(), header.add(4), 4);
             ptr::copy_nonoverlapping((out_height as u32).to_le_bytes().as_ptr(), header.add(8), 4);
-            ptr::copy_nonoverlapping((output_pixels.len() as u32).to_le_bytes().as_ptr(), header.add(12), 4);
+            ptr::copy_nonoverlapping(
+                (output_pixels.len() as u32).to_le_bytes().as_ptr(),
+                header.add(12),
+                4,
+            );
             let timestamp_us = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -210,10 +233,18 @@ impl GraphicsCaptureApiHandler for NativeCapture {
         }
 
         self.metrics.frames.fetch_add(1, Ordering::Relaxed);
-        self.metrics.resize_wall_ns.fetch_add(resize_wall_ns, Ordering::Relaxed);
-        self.metrics.resize_cpu_100ns.fetch_add(resize_cpu_100ns, Ordering::Relaxed);
-        self.metrics.width.store(out_width as u64, Ordering::Relaxed);
-        self.metrics.height.store(out_height as u64, Ordering::Relaxed);
+        self.metrics
+            .resize_wall_ns
+            .fetch_add(resize_wall_ns, Ordering::Relaxed);
+        self.metrics
+            .resize_cpu_100ns
+            .fetch_add(resize_cpu_100ns, Ordering::Relaxed);
+        self.metrics
+            .width
+            .store(out_width as u64, Ordering::Relaxed);
+        self.metrics
+            .height
+            .store(out_height as u64, Ordering::Relaxed);
         (self.post_frame)();
         Ok(())
     }
@@ -268,7 +299,12 @@ pub fn list_windows() -> Result<Vec<NativeWindowInfo>, String> {
     Ok(result)
 }
 
-pub fn start_capture(hwnd: u64, full_hd: bool, shared_buffer: usize, post_frame: Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
+pub fn start_capture(
+    hwnd: u64,
+    full_hd: bool,
+    shared_buffer: usize,
+    post_frame: Arc<dyn Fn() + Send + Sync>,
+) -> Result<(), String> {
     stop_capture()?;
 
     let handle = hwnd as usize as *mut c_void;
@@ -293,11 +329,19 @@ pub fn start_capture(hwnd: u64, full_hd: bool, shared_buffer: usize, post_frame:
         MinimumUpdateIntervalSettings::Custom(Duration::from_millis(30)),
         DirtyRegionSettings::Default,
         ColorFormat::Rgba8,
-        HandlerFlags { full_hd, buffer_ptr: shared_buffer, metrics: metrics.clone(), post_frame },
+        HandlerFlags {
+            full_hd,
+            buffer_ptr: shared_buffer,
+            metrics: metrics.clone(),
+            post_frame,
+        },
     );
-    let control = NativeCapture::start_free_threaded(settings).map_err(|error| error.to_string())?;
+    let control =
+        NativeCapture::start_free_threaded(settings).map_err(|error| error.to_string())?;
     let process_cpu = process_cpu_100ns();
-    *session_lock().lock().map_err(|_| "Native capture state is unavailable".to_string())? = Some(Session {
+    *session_lock()
+        .lock()
+        .map_err(|_| "Native capture state is unavailable".to_string())? = Some(Session {
         control,
         metrics,
         started: Instant::now(),
@@ -313,7 +357,8 @@ pub fn start_capture(hwnd: u64, full_hd: bool, shared_buffer: usize, post_frame:
 }
 
 pub fn stop_capture() -> Result<(), String> {
-    let session = session_lock().lock()
+    let session = session_lock()
+        .lock()
         .map_err(|_| "Native capture state is unavailable".to_string())?
         .take();
     if let Some(session) = session {
@@ -323,8 +368,12 @@ pub fn stop_capture() -> Result<(), String> {
 }
 
 pub fn stats() -> Result<NativeCaptureStats, String> {
-    let mut guard = session_lock().lock().map_err(|_| "Native capture state is unavailable".to_string())?;
-    let Some(session) = guard.as_mut() else { return Ok(NativeCaptureStats::default()); };
+    let mut guard = session_lock()
+        .lock()
+        .map_err(|_| "Native capture state is unavailable".to_string())?;
+    let Some(session) = guard.as_mut() else {
+        return Ok(NativeCaptureStats::default());
+    };
     let now = Instant::now();
     let elapsed = now.duration_since(session.last_sample).as_secs_f64();
     let current_process_cpu = process_cpu_100ns();
@@ -334,7 +383,9 @@ pub fn stats() -> Result<NativeCaptureStats, String> {
     let processors = std::thread::available_parallelism().map_or(1, usize::from) as f64;
     let process_cpu_percent = if elapsed > 0.0 {
         (cpu_delta_100ns as f64 / 10_000_000.0 / elapsed / processors * 100.0).min(100.0)
-    } else { 0.0 };
+    } else {
+        0.0
+    };
     let frames = session.metrics.frames.load(Ordering::Relaxed);
     let resize_wall_ns = session.metrics.resize_wall_ns.load(Ordering::Relaxed);
     let resize_cpu_100ns = session.metrics.resize_cpu_100ns.load(Ordering::Relaxed);
@@ -346,7 +397,11 @@ pub fn stats() -> Result<NativeCaptureStats, String> {
         session.private_bytes_max = session.private_bytes_max.max(private_bytes);
         session.memory_samples += 1;
     }
-    let memory_range = if session.memory_samples > 0 { 1_048_576.0 } else { 0.0 };
+    let memory_range = if session.memory_samples > 0 {
+        1_048_576.0
+    } else {
+        0.0
+    };
     let elapsed_seconds = session.started.elapsed().as_secs_f64();
     Ok(NativeCaptureStats {
         active: !session.control.is_finished(),
@@ -355,14 +410,30 @@ pub fn stats() -> Result<NativeCaptureStats, String> {
         fps: frames as f64 / elapsed_seconds.max(0.001),
         width: session.metrics.width.load(Ordering::Relaxed) as u32,
         height: session.metrics.height.load(Ordering::Relaxed) as u32,
-        resize_wall_ms_per_frame: if frames == 0 { 0.0 } else { resize_wall_ns as f64 / frames as f64 / 1_000_000.0 },
-        resize_cpu_ms_per_frame: if frames == 0 { 0.0 } else { resize_cpu_100ns as f64 / frames as f64 / 10_000.0 },
+        resize_wall_ms_per_frame: if frames == 0 {
+            0.0
+        } else {
+            resize_wall_ns as f64 / frames as f64 / 1_000_000.0
+        },
+        resize_cpu_ms_per_frame: if frames == 0 {
+            0.0
+        } else {
+            resize_cpu_100ns as f64 / frames as f64 / 10_000.0
+        },
         process_cpu_percent,
         working_set_mb: memory.map_or(0.0, |value| value.0 as f64 / 1_048_576.0),
         private_bytes_mb: memory.map_or(0.0, |value| value.1 as f64 / 1_048_576.0),
-        working_set_min_mb: if session.memory_samples == 0 { 0.0 } else { session.working_set_min as f64 / memory_range },
+        working_set_min_mb: if session.memory_samples == 0 {
+            0.0
+        } else {
+            session.working_set_min as f64 / memory_range
+        },
         working_set_max_mb: session.working_set_max as f64 / memory_range,
-        private_bytes_min_mb: if session.memory_samples == 0 { 0.0 } else { session.private_bytes_min as f64 / memory_range },
+        private_bytes_min_mb: if session.memory_samples == 0 {
+            0.0
+        } else {
+            session.private_bytes_min as f64 / memory_range
+        },
         private_bytes_max_mb: session.private_bytes_max as f64 / memory_range,
         memory_samples: session.memory_samples,
     })
@@ -374,22 +445,61 @@ fn even_dimension(value: u32) -> u32 {
 
 #[repr(C)]
 #[derive(Default)]
-struct FileTime { low: u32, high: u32 }
+struct FileTime {
+    low: u32,
+    high: u32,
+}
 
 impl FileTime {
-    fn value(&self) -> u64 { ((self.high as u64) << 32) | self.low as u64 }
+    fn value(&self) -> u64 {
+        ((self.high as u64) << 32) | self.low as u64
+    }
 }
 
 fn process_cpu_100ns() -> u64 {
-    let (mut created, mut exited, mut kernel, mut user) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
-    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), (&mut created as *mut FileTime).cast(), (&mut exited as *mut FileTime).cast(), (&mut kernel as *mut FileTime).cast(), (&mut user as *mut FileTime).cast()) };
-    if ok == 0 { 0 } else { kernel.value().saturating_add(user.value()) }
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+    );
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            (&mut created as *mut FileTime).cast(),
+            (&mut exited as *mut FileTime).cast(),
+            (&mut kernel as *mut FileTime).cast(),
+            (&mut user as *mut FileTime).cast(),
+        )
+    };
+    if ok == 0 {
+        0
+    } else {
+        kernel.value().saturating_add(user.value())
+    }
 }
 
 fn current_thread_cpu_100ns() -> u64 {
-    let (mut created, mut exited, mut kernel, mut user) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
-    let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) };
-    if ok == 0 { 0 } else { kernel.value().saturating_add(user.value()) }
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+    );
+    let ok = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        0
+    } else {
+        kernel.value().saturating_add(user.value())
+    }
 }
 
 #[repr(C)]
@@ -429,13 +539,29 @@ fn process_memory() -> Option<(usize, usize)> {
 extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
     fn GetCurrentThread() -> *mut c_void;
-    fn GetProcessTimes(process: *mut c_void, created: *mut c_void, exited: *mut c_void, kernel: *mut c_void, user: *mut c_void) -> i32;
-    fn GetThreadTimes(thread: *mut c_void, created: *mut FileTime, exited: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+    fn GetProcessTimes(
+        process: *mut c_void,
+        created: *mut c_void,
+        exited: *mut c_void,
+        kernel: *mut c_void,
+        user: *mut c_void,
+    ) -> i32;
+    fn GetThreadTimes(
+        thread: *mut c_void,
+        created: *mut FileTime,
+        exited: *mut FileTime,
+        kernel: *mut FileTime,
+        user: *mut FileTime,
+    ) -> i32;
 }
 
 #[link(name = "psapi")]
 extern "system" {
-    fn GetProcessMemoryInfo(process: *mut c_void, counters: *mut ProcessMemoryCountersEx, size: u32) -> i32;
+    fn GetProcessMemoryInfo(
+        process: *mut c_void,
+        counters: *mut ProcessMemoryCountersEx,
+        size: u32,
+    ) -> i32;
 }
 
 #[link(name = "user32")]

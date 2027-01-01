@@ -6,13 +6,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub mod metadata;
 mod itch;
+pub mod metadata;
 pub use itch::ItchScanner;
 mod stores;
 mod windows_stores;
-pub use windows_stores::{AmazonScanner, BattleNetScanner, EaScanner, RiotScanner, UbisoftScanner, XboxScanner};
 pub use stores::{EpicScanner, HeroicScanner};
+pub use windows_stores::{
+    AmazonScanner, BattleNetScanner, EaScanner, RiotScanner, UbisoftScanner, XboxScanner,
+};
 
 pub trait GameProvider: Send + Sync {
     fn id(&self) -> ProviderId;
@@ -579,7 +581,14 @@ fn installed_providers() -> Vec<&'static dyn GameProvider> {
     let mut providers: Vec<&dyn GameProvider> =
         vec![&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
     #[cfg(windows)]
-    providers.extend([&UbisoftScanner as &dyn GameProvider, &BattleNetScanner, &EaScanner, &RiotScanner, &XboxScanner, &AmazonScanner]);
+    providers.extend([
+        &UbisoftScanner as &dyn GameProvider,
+        &BattleNetScanner,
+        &EaScanner,
+        &RiotScanner,
+        &XboxScanner,
+        &AmazonScanner,
+    ]);
     providers
 }
 

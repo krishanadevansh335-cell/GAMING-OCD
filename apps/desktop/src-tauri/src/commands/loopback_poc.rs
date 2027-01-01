@@ -1,7 +1,10 @@
 #[cfg(windows)]
 mod capture {
     use std::collections::VecDeque;
-    use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
 
     #[derive(Default)]
     struct Buffer {
@@ -18,24 +21,34 @@ mod capture {
 
     pub fn start(handle: usize) -> Result<(), String> {
         let mut session = SESSION.lock().unwrap();
-        if session.is_some() { return Err("Audio capture is already active.".into()); }
+        if session.is_some() {
+            return Err("Audio capture is already active.".into());
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let buffer = Arc::new(Mutex::new(Buffer::default()));
         let worker_stop = Arc::clone(&stop);
         let worker_buffer = Arc::clone(&buffer);
-        std::thread::Builder::new().name("process-loopback".into()).spawn(move || {
-            let result = platform_windows::loopback_poc::capture(handle, worker_stop, || {}, |packet| {
-                let mut buffer = worker_buffer.lock().unwrap();
-                // Keep at most 160 ms of PCM if the webview falls behind.
-                buffer.bytes.extend(packet);
-                let excess = buffer.bytes.len().saturating_sub(28224);
-                buffer.bytes.drain(..excess);
-            });
-            worker_buffer.lock().unwrap().ended = Some(match result {
-                Ok(()) => "The selected window closed or capture ended.".into(),
-                Err(error) => format!("Windows could not capture sound from that app: {error}"),
-            });
-        }).map_err(|e| e.to_string())?;
+        std::thread::Builder::new()
+            .name("process-loopback".into())
+            .spawn(move || {
+                let result = platform_windows::loopback_poc::capture(
+                    handle,
+                    worker_stop,
+                    || {},
+                    |packet| {
+                        let mut buffer = worker_buffer.lock().unwrap();
+                        // Keep at most 160 ms of PCM if the webview falls behind.
+                        buffer.bytes.extend(packet);
+                        let excess = buffer.bytes.len().saturating_sub(28224);
+                        buffer.bytes.drain(..excess);
+                    },
+                );
+                worker_buffer.lock().unwrap().ended = Some(match result {
+                    Ok(()) => "The selected window closed or capture ended.".into(),
+                    Err(error) => format!("Windows could not capture sound from that app: {error}"),
+                });
+            })
+            .map_err(|e| e.to_string())?;
         *session = Some(Session { stop, buffer });
         Ok(())
     }
@@ -44,7 +57,9 @@ mod capture {
         let session = SESSION.lock().unwrap();
         let session = session.as_ref().ok_or("No audio capture is running.")?;
         let mut buffer = session.buffer.lock().unwrap();
-        if let Some(error) = &buffer.ended { return Err(error.clone()); }
+        if let Some(error) = &buffer.ended {
+            return Err(error.clone());
+        }
         Ok(buffer.bytes.drain(..).collect())
     }
 
@@ -69,7 +84,10 @@ pub fn loopback_start(handle: usize) -> Result<(), String> {
     #[cfg(windows)]
     return capture::start(handle);
     #[cfg(not(windows))]
-    { let _ = handle; unreachable!() }
+    {
+        let _ = handle;
+        unreachable!()
+    }
 }
 
 #[tauri::command]

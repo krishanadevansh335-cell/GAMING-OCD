@@ -540,7 +540,9 @@ mod windows {
         ptr::{null, null_mut},
     };
     use windows_sys::Win32::{
-        Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND},
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
+        },
         System::Registry::*,
     };
 
@@ -609,7 +611,9 @@ mod windows {
                 }
                 let name = String::from_utf16_lossy(&buffer[..length as usize]);
                 let mut key = null_mut();
-                let code = unsafe { RegOpenKeyExW(root.0, wide(&name).as_ptr(), 0, KEY_READ | view, &mut key) };
+                let code = unsafe {
+                    RegOpenKeyExW(root.0, wide(&name).as_ptr(), 0, KEY_READ | view, &mut key)
+                };
                 match code {
                     0 => keys.push(Key(key)),
                     ERROR_ACCESS_DENIED | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => continue,

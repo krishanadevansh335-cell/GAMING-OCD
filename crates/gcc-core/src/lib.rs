@@ -138,11 +138,23 @@ impl ProviderGameId {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LaunchAction {
-    Executable { path: String },
-    StoreUri { uri: String },
-    RiotClient { path: String, product: String, patchline: String },
-    XboxApp { aumid: String },
-    Unsupported { reason: String },
+    Executable {
+        path: String,
+    },
+    StoreUri {
+        uri: String,
+    },
+    RiotClient {
+        path: String,
+        product: String,
+        patchline: String,
+    },
+    XboxApp {
+        aumid: String,
+    },
+    Unsupported {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

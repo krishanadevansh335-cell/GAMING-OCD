@@ -31,11 +31,19 @@ fn set_storage_warning(message: Option<String>) {
     }
 }
 fn client() -> Result<CommunicationClient, String> {
-    let base = std::env::var("GCC_COMMUNICATION_URL").unwrap_or_else(|_| option_env!("GCC_COMMUNICATION_URL").unwrap_or("http://127.0.0.1:47832").into());
+    let base = std::env::var("GCC_COMMUNICATION_URL").unwrap_or_else(|_| {
+        option_env!("GCC_COMMUNICATION_URL")
+            .unwrap_or("http://127.0.0.1:47832")
+            .into()
+    });
     let url = reqwest::Url::parse(&base).map_err(|_| "Invalid communication service URL.")?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     if !(url.scheme() == "https" || local && url.scheme() == "http")
-        || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err("Communication service requires HTTPS or loopback HTTP.".into());
     }
     Ok(CommunicationClient::new(base))
@@ -94,61 +102,131 @@ pub async fn online_voice_request(room_id: Option<String>) -> Result<serde_json:
     let voice_base_owned = std::env::var("GCC_VOICE_SERVICE_URL")
         .unwrap_or_else(|_| option_env!("GCC_VOICE_SERVICE_URL").unwrap_or("").into());
     let voice_base = voice_base_owned.trim_end_matches('/');
-    let url = reqwest::Url::parse(voice_base).map_err(|_| "Online voice service is not configured.")?;
+    let url =
+        reqwest::Url::parse(voice_base).map_err(|_| "Online voice service is not configured.")?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     if !(url.scheme() == "https" || local && url.scheme() == "http")
-        || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err("Invalid online voice service configuration.".into());
     }
-    let endpoint = format!("{voice_base}/{}", if room_id.is_some() { "token" } else { "rooms" });
-    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10)).build().map_err(|_| "Could not initialize voice service.")?;
+    let endpoint = format!(
+        "{voice_base}/{}",
+        if room_id.is_some() { "token" } else { "rooms" }
+    );
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|_| "Could not initialize voice service.")?;
     let request = if let Some(id) = room_id {
         let id = uuid::Uuid::parse_str(&id).map_err(|_| "Invalid room ID.")?;
-        client.post(endpoint).json(&serde_json::json!({"roomId": id.to_string()}))
-    } else { client.get(endpoint) };
-    let response = request.bearer_auth(&session).send().await.map_err(|_| "Voice connection failed.".to_owned())?;
-    let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok())
-        .map(|v| v.min(120)).unwrap_or(0);
+        client
+            .post(endpoint)
+            .json(&serde_json::json!({"roomId": id.to_string()}))
+    } else {
+        client.get(endpoint)
+    };
+    let response = request
+        .bearer_auth(&session)
+        .send()
+        .await
+        .map_err(|_| "Voice connection failed.".to_owned())?;
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|v| v.min(120))
+        .unwrap_or(0);
     match response.status().as_u16() {
-        200 => response.json().await.map_err(|_| "Invalid voice service response.".into()),
+        200 => response
+            .json()
+            .await
+            .map_err(|_| "Invalid voice service response.".into()),
         401 => Err("Your session expired. Sign in again.".into()),
         403 | 404 => Err("You do not have access to this voice room.".into()),
-        502 | 503 | 504 => Err(format!("Voice temporarily unavailable; retry-after={retry_after}.")),
+        502 | 503 | 504 => Err(format!(
+            "Voice temporarily unavailable; retry-after={retry_after}."
+        )),
         429 => Err("Too many voice requests. Try again shortly.".into()),
         _ => Err("Online voice service is unavailable.".into()),
     }
 }
 
 #[tauri::command]
-pub async fn online_squad_action(action: String, squad_id: Option<String>, value: String) -> Result<serde_json::Value, String> {
+pub async fn online_squad_action(
+    action: String,
+    squad_id: Option<String>,
+    value: String,
+) -> Result<serde_json::Value, String> {
     let session = load_token()?.ok_or_else(|| "Sign in to manage squads.".to_owned())?;
-    let configured = std::env::var("GCC_COMMUNICATION_URL").unwrap_or_else(|_| option_env!("GCC_COMMUNICATION_URL").unwrap_or("").into());
+    let configured = std::env::var("GCC_COMMUNICATION_URL")
+        .unwrap_or_else(|_| option_env!("GCC_COMMUNICATION_URL").unwrap_or("").into());
     let base = configured.trim_end_matches('/');
-    let url = reqwest::Url::parse(base).map_err(|_| "Online communication service is not configured.")?;
+    let url =
+        reqwest::Url::parse(base).map_err(|_| "Online communication service is not configured.")?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
-    if !(url.scheme() == "https" || local && url.scheme() == "http") || !url.username().is_empty()
-        || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+    if !(url.scheme() == "https" || local && url.scheme() == "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err("Invalid communication service configuration.".into());
     }
-    let squad = || squad_id.as_deref().and_then(|id| uuid::Uuid::parse_str(id).ok()).ok_or("Invalid squad ID.");
+    let squad = || {
+        squad_id
+            .as_deref()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .ok_or("Invalid squad ID.")
+    };
     let (path, body) = match action.as_str() {
         "list" => ("/v1/squads".to_owned(), serde_json::Value::Null),
         "create" => ("/v1/squads".to_owned(), serde_json::json!({"name": value})),
-        "room" => (format!("/v1/squads/{}/rooms", squad()?), serde_json::json!({"name": value})),
-        "add" | "remove" if (3..=32).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
-            (format!("/v1/squads/{}/members/{value}", squad()?), serde_json::Value::Null),
+        "room" => (
+            format!("/v1/squads/{}/rooms", squad()?),
+            serde_json::json!({"name": value}),
+        ),
+        "add" | "remove"
+            if (3..=32).contains(&value.len())
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
+        {
+            (
+                format!("/v1/squads/{}/members/{value}", squad()?),
+                serde_json::Value::Null,
+            )
+        }
         _ => return Err("Invalid squad action.".into()),
     };
-    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10)).build().map_err(|_| "Could not initialize squad service.")?;
-    let request = if action == "list" { client.get(format!("{base}{path}")) }
-        else if action == "remove" { client.delete(format!("{base}{path}")) }
-        else { client.post(format!("{base}{path}")) };
-    let response = request.bearer_auth(session).json(&body).send().await.map_err(|_| "Squad service is unavailable.")?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|_| "Could not initialize squad service.")?;
+    let request = if action == "list" {
+        client.get(format!("{base}{path}"))
+    } else if action == "remove" {
+        client.delete(format!("{base}{path}"))
+    } else {
+        client.post(format!("{base}{path}"))
+    };
+    let response = request
+        .bearer_auth(session)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "Squad service is unavailable.")?;
     match response.status().as_u16() {
-        200 => response.json().await.map_err(|_| "Invalid squad response.".into()),
+        200 => response
+            .json()
+            .await
+            .map_err(|_| "Invalid squad response.".into()),
         401 => Err("Your session expired. Sign in again.".into()),
         403 => Err("Only the squad owner can manage this squad.".into()),
         404 => Err("Squad or user not found.".into()),
