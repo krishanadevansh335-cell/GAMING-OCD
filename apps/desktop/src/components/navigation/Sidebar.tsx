@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from 'react';
-import { AudioLines, Clapperboard, Cpu, Gamepad2, House, LayoutDashboard, Library, Lightbulb, MessageCircle, Monitor, Radio, Settings2, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, Clapperboard, Cpu, Gamepad2, House, Library, Lightbulb, MessageCircle, Monitor, Radio, Settings2, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { ShineBorder } from '../motion/GccMotion';
 import { APP_NAME } from '../../branding';
 
@@ -8,7 +8,6 @@ export interface NavigationItem { id: string; label: string; icon: LucideIcon }
 export const navItems: NavigationItem[] = [
   { id: 'home', label: 'Base', icon: House },
   { id: 'library', label: 'Vault', icon: Library },
-  { id: 'profiles', label: 'Game Center', icon: LayoutDashboard },
   { id: 'performance', label: 'Boost', icon: Cpu },
   { id: 'streaming', label: 'Broadcast', icon: Radio },
   { id: 'replay', label: 'Replay', icon: Clapperboard },
@@ -31,6 +30,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ active, mobileOpen, onNavigate, onClose, social, account }: SidebarProps) {
+  const activeNavigation = active === 'profiles' || active === 'compatibility' ? 'library' : active === 'session' ? 'performance' : active;
   function moveDockFocus(event: KeyboardEvent<HTMLElement>) {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
@@ -56,9 +56,9 @@ export function Sidebar({ active, mobileOpen, onNavigate, onClose, social, accou
           <nav className="gcc-nav gcc-nav-main gcc-glass-dock" aria-label="Main navigation" onKeyDown={moveDockFocus}>
             {navItems.filter(item => item.id !== 'settings').map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => onNavigate(id)} title={label} aria-label={label}
-                aria-current={active === id || (id === 'profiles' && active === 'session') || (id === 'library' && active === 'compatibility') ? 'page' : undefined} className={`gcc-nav-item ${active === id || (id === 'profiles' && active === 'session') || (id === 'library' && active === 'compatibility') ? 'is-active' : ''}`}>
+                aria-current={activeNavigation === id ? 'page' : undefined} className={`gcc-nav-item ${activeNavigation === id ? 'is-active' : ''}`}>
                 <span className="gcc-dock-icon"><Icon size={19} strokeWidth={1.9} className="gcc-nav-icon" /></span>
-                {(active === id || (id === 'profiles' && active === 'session') || (id === 'library' && active === 'compatibility')) && <ShineBorder />}
+                {activeNavigation === id && <ShineBorder />}
                 <span className="gcc-sidebar-label">{label}</span>
               </button>
             ))}

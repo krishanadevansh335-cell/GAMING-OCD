@@ -14,7 +14,7 @@ const icons: Record<DeckAction, LucideIcon> = {
   mic: Mic, deafen: VolumeX, music: Music, next: ChevronRight, previous: ChevronLeft, navigate: Grid2X2, application: Square,
 };
 const pages: Record<string, string> = {
-  home: 'Home', library: 'Library', profiles: 'Game Center', performance: 'Performance',
+  home: 'Home', library: 'Library', profiles: 'Game details', performance: 'Performance',
   streaming: 'Broadcast', audio: 'Audio', communication: 'Social', settings: 'Settings',
 };
 const shortcuts = ['1','2','3','4','5','6','7','8','9','0','-','='];

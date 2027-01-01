@@ -106,7 +106,7 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
   return (
     <div className="gcc-content-page gcc-profiles-page">
       {!embedded && <header className="gcc-page-header">
-        <h2>Game Profiles</h2>
+        <h2>Game details</h2>
         <p>Inspect playtime, benchmark history, metadata, and per-game launch and recording preferences.</p>
       </header>}
 

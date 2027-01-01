@@ -22,7 +22,8 @@ import { AccountGate } from '../components/communication/AccountGate';
 import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { CommunicationPage } from '../pages/Communication/CommunicationPage';
-import { GameCenterPage } from '../pages/GameCenter/GameCenterPage';
+import { GameProfilesPage } from '../pages/Profiles/GameProfilesPage';
+import { GamingSessionPage } from '../pages/Session/GamingSessionPage';
 import { HudVoiceBridge } from '../components/communication/HudVoiceBridge';
 import { finishSessionPreset } from '../services/sessionPreset';
 import { prefetchGameCovers } from '../services/artwork';
@@ -153,8 +154,9 @@ const AppContent: React.FC = () => {
       case 'home':
         return <HomePage />;
       case 'session':
+        return <GamingSessionPage />;
       case 'profiles':
-        return <GameCenterPage />;
+        return <GameProfilesPage />;
       case 'library':
       case 'compatibility':
         return <LibraryPage />;
