@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Archive, FolderPlus, RotateCcw, Trash2 } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { PanelState } from '../../components/PanelState';
+import { useGameStore } from '../../stores/useGameStore';
 
 interface SaveFolderConfig {
   game_id: string;
@@ -10,6 +11,7 @@ interface SaveFolderConfig {
   folder_path: string;
   source: string;
   auto_backup_on_exit: boolean;
+  auto_backup_before_launch: boolean;
   retention_count: number;
 }
 interface SaveBackupRecord {
@@ -41,12 +43,18 @@ function formatTime(epochSecs: number): string {
 }
 
 export const SaveManager: React.FC = () => {
+  const games = useGameStore(s => s.games);
   const [state, setState] = useState<SaveManagerState | null>(null);
   const [title, setTitle] = useState('');
   const [folder, setFolder] = useState('');
   const [autoExit, setAutoExit] = useState(false);
+  const [autoLaunch, setAutoLaunch] = useState(false);
+  const [selectedGame, setSelectedGame] = useState('');
+  const [linking, setLinking] = useState<string | null>(null);
+  const [linkGame, setLinkGame] = useState('');
   const [retention, setRetention] = useState(5);
   const [confirmRestore, setConfirmRestore] = useState<SaveBackupRecord | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<SaveBackupRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -64,13 +72,34 @@ export const SaveManager: React.FC = () => {
     setBusy(true); setError(''); setMessage('');
     try {
       const next = await invoke<SaveManagerState>('register_save_folder', {
-        gameId: '',
-        gameTitle: title.trim(),
+        gameId: selectedGame,
+        gameTitle: games.find(g => g.id === selectedGame)?.title ?? title.trim(),
         folderPath: folder.trim(),
         autoBackupOnExit: autoExit,
+        autoBackupBeforeLaunch: autoLaunch,
         retentionCount: retention,
       });
-      setState(next); setTitle(''); setFolder(''); setMessage('Save folder registered.');
+      setState(next); setTitle(''); setFolder(''); setSelectedGame(''); setAutoLaunch(false); setAutoExit(false); setMessage('Save folder registered.');
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function updateProtection(cfg: SaveFolderConfig, before: boolean, after: boolean, keep = cfg.retention_count) {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      setState(await invoke<SaveManagerState>('set_save_protection', {
+        gameId: cfg.game_id, beforeLaunch: before, afterExit: after, retentionCount: keep,
+      }));
+      setMessage('Save protection updated.');
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function linkFolder(oldId: string) {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      setState(await invoke<SaveManagerState>('link_save_folder', { oldId, gameId: linkGame }));
+      setLinking(null); setLinkGame(''); setMessage('Save folder linked to the library game.');
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
@@ -95,12 +124,13 @@ export const SaveManager: React.FC = () => {
     setConfirmRestore(null); setBusy(true); setError(''); setMessage('');
     try {
       setState(await invoke<SaveManagerState>('restore_save_backup', { backupId: backup.id }));
-      setMessage(`Restored "${backup.game_title}" backup. A safety backup of the previous folder was saved first.`);
+      setMessage(`Restored "${backup.game_title}" backup. A safety backup was saved if the previous folder existed.`);
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
 
   async function deleteBackup(backupId: string) {
+    setConfirmDelete(null);
     setBusy(true); setError('');
     try { setState(await invoke<SaveManagerState>('delete_save_backup', { backupId })); }
     catch (e) { setError(String(e)); }
@@ -128,9 +158,16 @@ export const SaveManager: React.FC = () => {
       {state?.backup_root && <p className="break-all font-mono text-[11px] text-neutral-500">Backup root · {state.backup_root}</p>}
 
       <form onSubmit={addFolder} className="gcc-card-subtle grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1.4fr_auto_auto] sm:items-end">
+        <label className="space-y-1 text-xs text-neutral-400 sm:col-span-4">
+          Library game
+          <select className="gcc-control" value={selectedGame} onChange={e => { setSelectedGame(e.target.value); setAutoLaunch(false); setAutoExit(false); }}>
+            <option value="">Manual folder only</option>
+            {games.filter(g => !state?.configs.some(c => c.game_id === g.id)).map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
+          </select>
+        </label>
         <label className="space-y-1 text-xs text-neutral-400">
           Game title
-          <input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Cyberpunk 2077" className="gcc-control" />
+          <input value={games.find(g => g.id === selectedGame)?.title ?? title} disabled={!!selectedGame} onChange={e => setTitle(e.target.value)} placeholder="e.g. Cyberpunk 2077" className="gcc-control" />
         </label>
         <label className="space-y-1 text-xs text-neutral-400">
           Save folder path
@@ -140,11 +177,15 @@ export const SaveManager: React.FC = () => {
           Keep
           <input type="number" min={1} max={50} value={retention} onChange={e => setRetention(Number(e.target.value) || 5)} className="gcc-control w-20" />
         </label>
-        <button type="submit" disabled={busy || !title.trim() || !folder.trim()} className="gcc-btn gcc-btn-primary">
+        <button type="submit" disabled={busy || (!selectedGame && !title.trim()) || !folder.trim()} className="gcc-btn gcc-btn-primary">
           <FolderPlus className="h-3.5 w-3.5" /> Add folder
         </button>
         <label className="flex items-center gap-2 text-xs text-neutral-400 sm:col-span-4">
-          <input type="checkbox" checked={autoExit} onChange={e => setAutoExit(e.target.checked)} />
+          <input type="checkbox" disabled={!selectedGame} checked={autoLaunch} onChange={e => setAutoLaunch(e.target.checked)} />
+          Auto-backup before launch
+        </label>
+        <label className="flex items-center gap-2 text-xs text-neutral-400 sm:col-span-4">
+          <input type="checkbox" disabled={!selectedGame} checked={autoExit} onChange={e => setAutoExit(e.target.checked)} />
           Auto-backup after verified game exit
         </label>
       </form>
@@ -160,8 +201,28 @@ export const SaveManager: React.FC = () => {
                   <span className="gcc-pill">{cfg.source}</span>
                   <span className="gcc-pill">Keep {cfg.retention_count}</span>
                   {cfg.auto_backup_on_exit && <span className="gcc-pill gcc-pill-emerald">Auto on exit</span>}
+                  {cfg.auto_backup_before_launch && <span className="gcc-pill gcc-pill-emerald">Auto before launch</span>}
                 </div>
                 <p className="break-all font-mono text-[11px] text-neutral-500">{cfg.folder_path}</p>
+                {cfg.game_id.startsWith('manual-') ? <div className="flex flex-wrap gap-2">
+                  <select aria-label={`Link ${cfg.game_title} to a library game`} className="gcc-control text-xs" value={linking === cfg.game_id ? linkGame : ''}
+                    onChange={e => { setLinking(cfg.game_id); setLinkGame(e.target.value); }}>
+                    <option value="">Link to library game</option>
+                    {games.filter(g => !state.configs.some(c => c.game_id === g.id)).map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
+                  </select>
+                  <button disabled={busy || linking !== cfg.game_id || !linkGame} className="gcc-btn text-xs" onClick={() => void linkFolder(cfg.game_id)}>Link</button>
+                </div> : <div className="flex flex-wrap gap-3 text-xs text-neutral-300">
+                  <label className="flex items-center gap-1.5"><input type="checkbox" disabled={busy} checked={cfg.auto_backup_before_launch}
+                    onChange={e => void updateProtection(cfg, e.target.checked, cfg.auto_backup_on_exit)} /> Before launch</label>
+                  <label className="flex items-center gap-1.5"><input type="checkbox" disabled={busy} checked={cfg.auto_backup_on_exit}
+                    onChange={e => void updateProtection(cfg, cfg.auto_backup_before_launch, e.target.checked)} /> After exit</label>
+                  <label className="flex items-center gap-1.5">Keep
+                    <select aria-label={`Backups to keep for ${cfg.game_title}`} disabled={busy} className="gcc-control w-16 py-1" value={cfg.retention_count}
+                      onChange={e => void updateProtection(cfg, cfg.auto_backup_before_launch, cfg.auto_backup_on_exit, Number(e.target.value))}>
+                      {Array.from({ length: 50 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                </div>}
               </div>
               <div className="flex gap-2">
                 <button disabled={busy} onClick={() => void backupNow(cfg.game_id)} className="gcc-btn gcc-btn-primary py-1.5 text-xs">
@@ -196,7 +257,7 @@ export const SaveManager: React.FC = () => {
                 <button disabled={busy} onClick={() => setConfirmRestore(b)} className="gcc-btn gcc-btn-amber py-1.5 text-xs">
                   <RotateCcw className="h-3 w-3" /> Restore
                 </button>
-                <button disabled={busy} aria-label={`Delete backup ${b.id}`} onClick={() => void deleteBackup(b.id)} className="gcc-btn gcc-btn-danger px-2.5 py-1.5">
+                <button disabled={busy} aria-label={`Delete backup ${b.id}`} onClick={() => setConfirmDelete(b)} className="gcc-btn gcc-btn-danger px-2.5 py-1.5">
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -209,12 +270,22 @@ export const SaveManager: React.FC = () => {
         <AppDialog title="Restore save backup?" onCancel={() => setConfirmRestore(null)}>
             <p className="text-sm text-neutral-300">
               Restore <strong>{confirmRestore.game_title}</strong> from {formatTime(confirmRestore.created_at_epoch_secs)}?
-              Onyx will verify archive integrity and create a safety backup of your current save folder before replacing files.
+              Close the game first. Onyx will verify the archive and back up the current save folder if it exists before restoring files.
             </p>
             <div className="gcc-dialog-actions">
               <button onClick={() => setConfirmRestore(null)} className="gcc-btn">Cancel</button>
               <button onClick={() => void restoreConfirmed(confirmRestore)} className="gcc-btn gcc-btn-amber">Confirm restore</button>
             </div>
+        </AppDialog>
+      )}
+
+      {confirmDelete && (
+        <AppDialog title="Delete save backup?" onCancel={() => setConfirmDelete(null)}>
+          <p className="text-sm text-neutral-300">Permanently delete the {confirmDelete.game_title} backup from {formatTime(confirmDelete.created_at_epoch_secs)}?</p>
+          <div className="gcc-dialog-actions">
+            <button onClick={() => setConfirmDelete(null)} className="gcc-btn">Cancel</button>
+            <button onClick={() => void deleteBackup(confirmDelete.id)} className="gcc-btn gcc-btn-danger">Delete backup</button>
+          </div>
         </AppDialog>
       )}
 

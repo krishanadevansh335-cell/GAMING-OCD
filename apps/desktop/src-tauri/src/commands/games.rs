@@ -11,7 +11,7 @@ use gcc_launcher::{
     LaunchExecution, LauncherService,
 };
 use gcc_library::{
-    discover_game_executables, provider_capabilities, scan_installed_games, ManualProvider,
+    discover_game_executables, provider_capabilities, scan_installed_games_with_itch_roots, ManualProvider,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -20,6 +20,26 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
 static LAUNCHER: Mutex<Option<LauncherService>> = Mutex::new(None);
+
+fn scan_library(database: &LocalDatabase) -> Result<LibraryScanResult, String> {
+    let root = database.string_preference("itch.install_root").map_err(|e| e.to_string())?;
+    let roots = root.filter(|s| !s.is_empty()).map(PathBuf::from).into_iter().collect();
+    Ok(scan_installed_games_with_itch_roots(roots))
+}
+
+#[tauri::command]
+pub fn get_itch_install_root(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(database_for_app(&app)?.string_preference("itch.install_root").map_err(|e| e.to_string())?.unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn set_itch_install_root(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let path = path.trim();
+    if !path.is_empty() && (!std::path::Path::new(path).is_absolute() || !std::path::Path::new(path).is_dir()) {
+        return Err("Choose an existing absolute install folder, or clear the path to use the default.".into());
+    }
+    database_for_app(&app)?.set_string_preference("itch.install_root", path).map_err(|e| e.to_string())
+}
 
 #[tauri::command]
 pub fn list_game_collections(
@@ -209,6 +229,9 @@ fn verify_store_handoff(
         "executable": executable_name,
     });
     super::session_recovery::record_identity(&mut session);
+    let process_identity = session.details["tracking_process_identity"]
+        .as_str()
+        .map(str::to_owned);
     let mut tracking_error = database_for_app(&app)
         .and_then(|database| {
             database
@@ -239,7 +262,12 @@ fn verify_store_handoff(
     super::frames::start_for_session(app.clone(), pid, session.id);
     loop {
         std::thread::sleep(STORE_HANDOFF_POLL_INTERVAL);
-        match is_candidate_process_running(pid, &candidates) {
+        let still_same_process = is_candidate_process_running(pid, &candidates).map(|running| {
+            running && process_identity.as_deref().is_none_or(|expected| {
+                super::session_recovery::matches_recorded_process(pid, expected).unwrap_or(true)
+            })
+        });
+        match still_same_process {
             Ok(true) => {}
             Ok(false) => {
                 session.status = GameSessionStatus::Exited;
@@ -476,9 +504,12 @@ pub(crate) fn database_for_app(app: &tauri::AppHandle) -> Result<LocalDatabase, 
 #[tauri::command]
 pub fn list_games(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
     let database = database_for_app(&app)?;
+    let hidden: std::collections::HashSet<_> = database.hidden_game_ids()
+        .map_err(|e| e.to_string())?.into_iter().collect();
     let games = database
         .get_all_games()
-        .map_err(|error| format!("Could not read the saved game library: {error}"))?;
+        .map_err(|error| format!("Could not read the saved game library: {error}"))?
+        .into_iter().filter(|game| !hidden.contains(&game.id.to_string())).collect();
     let scanned_providers = database
         .get_scanned_providers()
         .map_err(|error| format!("Could not read provider scan state: {error}"))?;
@@ -491,6 +522,20 @@ pub fn list_games(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
         scanned_providers,
         provider_errors,
     })
+}
+
+#[tauri::command]
+pub fn list_hidden_games(app: tauri::AppHandle) -> Result<Vec<GameEntry>, String> {
+    let db = database_for_app(&app)?;
+    let hidden: std::collections::HashSet<_> = db.hidden_game_ids()
+        .map_err(|e| e.to_string())?.into_iter().collect();
+    Ok(db.get_all_games().map_err(|e| e.to_string())?
+        .into_iter().filter(|game| hidden.contains(&game.id.to_string())).collect())
+}
+
+#[tauri::command]
+pub fn set_game_hidden(app: tauri::AppHandle, id: GameId, hidden: bool) -> Result<(), String> {
+    database_for_app(&app)?.set_game_hidden(&id, hidden).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -638,7 +683,7 @@ pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    let scan = scan_installed_games();
+    let scan = scan_library(&database)?;
     database
         .sync_discovered_games(&scan.games, &scan.scanned_providers)
         .map_err(|error| format!("Could not save initial library scan: {error}"))?;
@@ -650,8 +695,8 @@ pub fn initialize_library(app: tauri::AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn refresh_library(app: tauri::AppHandle) -> Result<LibraryScanResult, String> {
-    let scan = scan_installed_games();
     let mut database = database_for_app(&app)?;
+    let scan = scan_library(&database)?;
     database
         .sync_discovered_games(&scan.games, &scan.scanned_providers)
         .map_err(|error| format!("Could not save refreshed library: {error}"))?;
@@ -829,12 +874,15 @@ pub fn choose_game_executable() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub fn launch_game_by_id(
+pub async fn launch_game_by_id(
     app: tauri::AppHandle,
     id: GameId,
     arguments: Option<Vec<String>>,
 ) -> Result<LaunchOutcome, String> {
-    let result = launch_game_internal(app.clone(), id.clone(), arguments);
+    let launch_app = app.clone();
+    let launch_id = id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || launch_game_internal(launch_app, launch_id, arguments))
+        .await.map_err(|error| format!("Launch worker failed: {error}"))?;
     if let Err(reason) = &result {
         // Early failures (library access, session persistence, etc.) must also
         // terminate the UI's requested state.
@@ -870,7 +918,13 @@ fn launch_game_internal(
         .into_iter()
         .find(|game| game.id == id)
         .ok_or_else(|| format!("Game {id} was not found in the saved library."))?;
-    let store_candidates = if matches!(&game.launch_action, gcc_core::LaunchAction::StoreUri { .. })
+    // An opted-in pre-launch backup must succeed before the game starts.
+    match super::saves::automatic_backup(&id.to_string(), true) {
+        Ok(Some(_)) => { let _ = app.emit("save-auto-backup-result", serde_json::json!({"game_id": id, "ok": true})); }
+        Ok(None) => {}
+        Err(error) => return Err(format!("Pre-launch save backup failed. Launch stopped to protect your saves: {error}")),
+    }
+    let store_candidates = if matches!(&game.launch_action, gcc_core::LaunchAction::StoreUri { .. } | gcc_core::LaunchAction::RiotClient { .. } | gcc_core::LaunchAction::XboxApp { .. })
     {
         game.install_directory
             .as_deref()

@@ -78,6 +78,70 @@ pub async fn refresh_game_compatibility(
     Ok(record)
 }
 
+/// Store evidence reviewed by the user. ProtonDB summaries contain tiers,
+/// so they cannot establish a specific Proton version or a Windows-only claim.
+#[tauri::command]
+pub fn save_compatibility_evidence(
+    app: tauri::AppHandle,
+    id: GameId,
+    kind: String,
+    value: String,
+    source_url: String,
+) -> Result<CompatibilityRecord, String> {
+    let db = super::games::database_for_app(&app)?;
+    let game = db
+        .get_all_games()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|game| game.id == id)
+        .ok_or("Game not found.")?;
+    let steam_id = &game.provider_game_id.external_id;
+    if game.platform != PlatformId::Steam
+        || !steam_id.bytes().all(|b| b.is_ascii_digit())
+        || steam_id.is_empty()
+    {
+        return Err("A verified Steam app ID is required.".into());
+    }
+    let url = reqwest::Url::parse(&source_url).map_err(|_| "Invalid report URL.")?;
+    let prefix = format!("/app/{steam_id}");
+    if url.scheme() != "https"
+        || url.host_str() != Some("www.protondb.com")
+        || !(url.path() == prefix || url.path().starts_with(&format!("{prefix}/")))
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Use the HTTPS ProtonDB page for this Steam app.".into());
+    }
+    let value = value.trim();
+    let platform = match kind.as_str() {
+        "proton_version"
+            if value.starts_with("Proton")
+                && value.len() <= 80
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " ._-+".contains(c)) =>
+        {
+            "Proton version"
+        }
+        "windows_only" if value == "Windows required" => "Platform evidence",
+        "anticheat" if matches!(value, "Supported" | "Unsupported" | "Unknown") => {
+            "Anti-cheat evidence"
+        }
+        _ => return Err("Invalid evidence type or value.".into()),
+    };
+    let record = CompatibilityRecord {
+        game_id: id,
+        platform: platform.into(),
+        status: value.into(),
+        source: "User-reviewed ProtonDB report".into(),
+        source_url: Some(url.to_string()),
+        checked_at: gcc_database::timestamp_now(),
+    };
+    db.upsert_compatibility(&record)
+        .map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

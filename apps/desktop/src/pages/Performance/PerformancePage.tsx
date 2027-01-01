@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Gauge, Save, Shield, Plus, Trash2, Check, Sliders } from 'lucide-react';
+import { Activity, Gauge, Save, Archive, Shield, Plus, Trash2, Check, Sliders } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { tauriBridge } from '../../services/tauriBridge';
 import { LivePerformance } from './LivePerformance';
+import { HardwareSensors } from './HardwareSensors';
 import { GameModePresets } from './GameModePresets';
 import { FramePerformance } from './FramePerformance';
 import { HudControls } from './PerformanceHud';
@@ -17,7 +18,7 @@ export const PerformancePage: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [system, setSystem] = useState<SystemStats | null>(null);
-  const [section, setSection] = useState<'telemetry' | 'fps' | 'gamemode' | 'hud'>('telemetry');
+  const [section, setSection] = useState<'telemetry' | 'fps' | 'gamemode' | 'hud' | 'saves'>('telemetry');
 
   useEffect(() => {
     if (isTauri()) {
@@ -73,7 +74,8 @@ export const PerformancePage: React.FC = () => {
           { id: 'telemetry', label: 'Live Telemetry', Icon: Activity },
           { id: 'fps', label: 'FPS & Benchmarks', Icon: Gauge },
           { id: 'gamemode', label: 'Game Mode', Icon: Sliders },
-          { id: 'hud', label: 'HUD & Saves', Icon: Save },
+          { id: 'hud', label: 'HUD', Icon: Save },
+          { id: 'saves', label: 'Save protection', Icon: Archive },
         ].map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -90,6 +92,7 @@ export const PerformancePage: React.FC = () => {
       {section === 'telemetry' && (
         <>
           <LivePerformance />
+          <HardwareSensors />
           {system?.bazzite && <section className="gcc-card p-5">
             <h3 className="font-bold">Bazzite environment</h3>
             <p className="text-sm">Bazzite detected · {system.steam_gaming_mode ? 'Steam Gaming Mode environment detected' : 'Desktop environment'}</p>
@@ -100,12 +103,8 @@ export const PerformancePage: React.FC = () => {
 
       {section === 'fps' && <FramePerformance />}
 
-      {section === 'hud' && (
-        <div className="space-y-5">
-          <HudControls />
-          <SaveManager />
-        </div>
-      )}
+      {section === 'hud' && <HudControls />}
+      {section === 'saves' && <SaveManager />}
 
       {section === 'gamemode' && (
         <div className="space-y-5">

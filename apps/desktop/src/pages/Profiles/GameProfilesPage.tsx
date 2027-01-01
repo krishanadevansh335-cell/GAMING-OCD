@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Clock, Download, Gauge, Gamepad2, Monitor, Play, Save, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Clock, Download, Gauge, Gamepad2, Play, Save, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useGameStore } from '../../stores/useGameStore';
 import { describeLaunchOutcome, gamePlayStats } from '../../services/libraryModel.mjs';
 import { Artwork } from '../../components/Artwork';
+import { isArtworkReference } from '../../services/artwork';
 import { displayFontForGame } from '../../services/adaptiveTypography';
 import { useAppearanceStore } from '../../stores/useAppearanceStore';
 import { Badge } from '../../components/ui/badge';
@@ -19,7 +20,6 @@ export interface GameProfile {
   recording_microphone: boolean;
   launch_arguments: string[];
 }
-interface Preset { id: string; name: string }
 interface Benchmark {
   session_id: string;
   game_id: string;
@@ -36,38 +36,26 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
   const sessions = useGameStore(s => s.sessions);
   const loadSessions = useGameStore(s => s.loadSessions);
   const [profile, setProfile] = useState<GameProfile | null>(null);
-  const [savedProfile, setSavedProfile] = useState<GameProfile | null>(null);
-  const [presets, setPresets] = useState<Preset[]>([]);
   const [benchmarks, setBenchmarks] = useState<Benchmark[]>([]);
   const [args, setArgs] = useState('');
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [hudOpen, setHudOpen] = useState(false);
   const [gameFilter, setGameFilter] = useState<'all' | 'installed' | 'not-installed'>('all');
   const typography = useAppearanceStore(s => s.typography);
 
   useEffect(() => {
     if (!isTauri()) return;
-    let cancelled = false;
-    void invoke<{ presets: Preset[] }>('get_game_mode_presets_state')
-      .then(s => { if (!cancelled) setPresets(s.presets); })
-      .catch(e => { if (!cancelled) setMessage({ text: String(e), error: true }); });
-    void invoke<boolean>('is_performance_hud_open')
-      .then(v => { if (!cancelled) setHudOpen(v); })
-      .catch(() => {});
     void loadSessions();
-    return () => { cancelled = true; };
   }, [loadSessions]);
 
   useEffect(() => {
     setProfile(null);
-    setSavedProfile(null);
     setBenchmarks([]);
     setMessage(null);
     if (!selected || !isTauri()) return;
     let cancelled = false;
     void invoke<GameProfile>('get_game_profile', { id: selected.id })
-      .then(p => { if (!cancelled) { setProfile(p); setSavedProfile(p); setArgs(p.launch_arguments.join('\n')); } })
+      .then(p => { if (!cancelled) { setProfile(p); setArgs(p.launch_arguments.join('\n')); } })
       .catch(e => { if (!cancelled) setMessage({ text: String(e), error: true }); });
     void invoke<Benchmark[]>('get_game_benchmarks', { id: selected.id })
       .then(b => { if (!cancelled) setBenchmarks(b); })
@@ -84,10 +72,14 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
     setBusy(true);
     setMessage(null);
     try {
-      const next = { ...profile, launch_arguments: args.split(/\r?\n/).filter(a => a.length > 0) };
+      const next = {
+        ...profile,
+        power_preset_id: null,
+        apply_power_on_launch: false,
+        launch_arguments: args.split(/\r?\n/).filter(a => a.length > 0),
+      };
       await invoke('save_game_profile', { id: selected.id, profile: next });
       setProfile(next);
-      setSavedProfile(next);
       setMessage({ text: 'Profile saved.' });
       await loadGames();
     } catch (e) { setMessage({ text: String(e), error: true }); }
@@ -104,13 +96,6 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
     finally { setBusy(false); }
   }
 
-  async function toggleHud() {
-    if (!savedProfile) return;
-    try {
-      setHudOpen(await invoke<boolean>('toggle_performance_hud', { corner: savedProfile.hud_corner, scale: savedProfile.hud_scale }));
-    } catch (e) { setMessage({ text: String(e), error: true }); }
-  }
-
   const history = sessions.filter(s => s.game_id === selected?.id && s.status === 'exited');
   const playStats = selected ? gamePlayStats(sessions).get(selected.id) : undefined;
   const seconds = playStats?.seconds ?? 0;
@@ -122,7 +107,7 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
     <div className="gcc-content-page gcc-profiles-page">
       {!embedded && <header className="gcc-page-header">
         <h2>Game Profiles</h2>
-        <p>Inspect playtime, benchmark history, metadata, and per-game launch, HUD, and recording preferences.</p>
+        <p>Inspect playtime, benchmark history, metadata, and per-game launch and recording preferences.</p>
       </header>}
 
       <div className="gcc-profile-picker">
@@ -166,7 +151,7 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
 
       {selected && (
         <section className="gcc-card gcc-profile-summary overflow-hidden p-0">
-          {selected.metadata?.background_art?.startsWith('https://') && (
+          {isArtworkReference(selected.metadata?.background_art) && (
             <div className="relative h-48 w-full overflow-hidden border-b border-neutral-800">
               <Artwork
                 src={selected.metadata.background_art}
@@ -239,31 +224,12 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
                 <SlidersHorizontal size={17} className="text-emerald-400" />
                 <h3 className="text-base font-bold text-white">Profile settings</h3>
               </div>
-              <span className="text-xs text-neutral-500">Save changes before launching or opening the HUD.</span>
+              <span className="text-xs text-neutral-500">Save changes before launching.</span>
             </div>
 
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="gcc-profile-setting-group space-y-3">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Power &amp; launch</h4>
-                <label className="block space-y-1 text-xs font-medium text-neutral-300">
-                  Power preset
-                  <select className="gcc-control" value={profile.power_preset_id ?? ''} onChange={e => update('power_preset_id', e.target.value || null)}>
-                    <option value="">Default (unchanged)</option>
-                    {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                </label>
-                <label className="flex items-start gap-2.5 text-sm text-neutral-300">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={profile.apply_power_on_launch}
-                    onChange={e => update('apply_power_on_launch', e.target.checked)}
-                  />
-                  <span>
-                    Apply preset on launch and restore after verified exit
-                    <span className="block text-xs text-neutral-500">Unverified store handoffs may require manual restore in Performance.</span>
-                  </span>
-                </label>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Launch</h4>
                 <label className="block space-y-1 text-xs font-medium text-neutral-300">
                   Launch arguments (one per line)
                   <textarea
@@ -278,23 +244,7 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
               </div>
 
               <div className="gcc-profile-setting-group space-y-3">
-                <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-400">
-                  <Monitor size={13} /> Overlay &amp; recording
-                </h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="space-y-1 text-xs font-medium text-neutral-300">
-                    HUD position
-                    <select className="gcc-control" value={profile.hud_corner} onChange={e => update('hud_corner', e.target.value)}>
-                      {['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(c => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  </label>
-                  <label className="space-y-1 text-xs font-medium text-neutral-300">
-                    HUD size
-                    <select className="gcc-control" value={profile.hud_scale} onChange={e => update('hud_scale', Number(e.target.value))}>
-                      {[75, 100, 125, 150].map(n => <option key={n} value={n}>{n}%</option>)}
-                    </select>
-                  </label>
-                </div>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Recording</h4>
                 <label className="block space-y-1 text-xs font-medium text-neutral-300">
                   Recording quality
                   <select className="gcc-control" value={profile.recording_quality} onChange={e => update('recording_quality', e.target.value as GameProfile['recording_quality'])}>
@@ -316,9 +266,6 @@ export function GameProfilesPage({ embedded = false }: { embedded?: boolean }) {
               </button>
               <button className="gcc-btn" disabled={busy || !selected.is_installed} onClick={() => void play()}>
                 <Play size={15} /> Launch saved profile
-              </button>
-              <button className="gcc-btn" onClick={() => void toggleHud()}>
-                <Monitor size={15} /> {hudOpen ? 'Close HUD' : 'Open saved HUD'}
               </button>
             </div>
           </section>

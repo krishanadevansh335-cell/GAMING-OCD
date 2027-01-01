@@ -10,12 +10,24 @@ const bundledCovers = new Map([
 const bundledCoverUrls = new Set(bundledCovers.values());
 const customCoverKey = 'gcc.custom-cover-urls';
 
+export function isArtworkReference(value: string | null | undefined): value is string {
+  return !!value && (value.startsWith('https://') || /^onyx-artwork:[a-f0-9]{64}$/.test(value));
+}
+
 function customCoverFor(gameId: string): string | undefined {
   try {
     const covers = JSON.parse(localStorage.getItem(customCoverKey) ?? '{}') as Record<string, string>;
     const url = covers[gameId];
-    return typeof url === 'string' && url.startsWith('https://') ? url : undefined;
+    return isArtworkReference(url) ? url : undefined;
   } catch { return undefined; }
+}
+
+export function forgetCustomCover(gameId: string): void {
+  try {
+    const covers = JSON.parse(localStorage.getItem(customCoverKey) ?? '{}') as Record<string, string>;
+    delete covers[gameId];
+    localStorage.setItem(customCoverKey, JSON.stringify(covers));
+  } catch { /* Storage may be unavailable. */ }
 }
 
 export function rememberCustomCover(gameId: string, url: string): void {
@@ -42,8 +54,11 @@ function schedule<T>(work: () => Promise<T>): Promise<T> {
 
 export function gameCoverUrl(game: Game): string | undefined {
   const bundled = bundledCovers.get(game.title.trim().toLowerCase());
-  if (bundled) return customCoverFor(game.id) ?? bundled;
-  if (game.metadata?.cover_art?.startsWith('https://')) return game.metadata.cover_art;
+  const custom = customCoverFor(game.id);
+  if (custom) return custom;
+  if ((game.metadata?.cover_is_custom || game.metadata?.cover_art?.startsWith('onyx-artwork:')) && isArtworkReference(game.metadata?.cover_art)) return game.metadata.cover_art;
+  if (bundled) return bundled;
+  if (isArtworkReference(game.metadata?.cover_art)) return game.metadata.cover_art;
   const id = game.provider_game_id.external_id;
   return game.platform === 'Steam' && /^\d{1,10}$/.test(id)
     ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/header.jpg` : undefined;
@@ -65,10 +80,11 @@ export function prefetchGameCovers(games: Game[]): void {
   if (!isTauri()) return;
   for (const game of games) {
     if (!game.is_installed && !game.metadata?.cover_art) continue;
-    const url = gameCoverUrl(game);
-    if (url && !bundledCoverUrls.has(url) && !prefetched.has(url)) {
-      prefetched.add(url);
-      void cachedArtwork(url).catch(() => { prefetched.delete(url); });
+    for (const url of [gameCoverUrl(game), game.metadata?.background_art]) {
+      if (isArtworkReference(url) && !bundledCoverUrls.has(url) && !prefetched.has(url)) {
+        prefetched.add(url);
+        void cachedArtwork(url).catch(() => { prefetched.delete(url); });
+      }
     }
   }
 }

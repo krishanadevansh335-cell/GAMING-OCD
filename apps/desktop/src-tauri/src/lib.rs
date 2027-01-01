@@ -2,6 +2,9 @@ mod commands;
 
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("onyx-replay", |_context, request| {
+            commands::replay::serve_clip(request)
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -11,20 +14,54 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::lighting::lighting_list,
+            commands::lighting::lighting_set,
+            commands::devices::devices_list,
+            commands::display::display_list,
+            commands::display::display_apply,
+            commands::display::display_confirm,
+            commands::display::display_revert,
+            commands::replay::replay_status,
+            commands::replay::replay_hotkey_start,
+            commands::replay::replay_hotkey_stop,
+            commands::replay::replay_begin,
+            commands::replay::replay_append,
+            commands::replay::replay_cancel,
+            commands::replay::replay_finish,
+            commands::replay::replay_list,
+            commands::replay::replay_trim,
+            commands::replay::replay_delete,
+            commands::deck::deck_launch_application,
+            commands::deck::deck_start_phone,
+            commands::deck::deck_update_phone,
+            commands::deck::deck_stop_phone,
+            commands::updater::updater_is_configured,
             commands::artwork::get_cached_artwork,
+            commands::artwork::set_game_artwork,
+            commands::artwork::import_game_artwork,
             commands::system::get_system_summary,
             commands::games::list_games,
+            commands::game_health::check_game_health,
+            commands::game_health::relink_game,
+            commands::game_health::request_steam_verify,
+            commands::game_health::open_steam_library,
+            commands::games::list_hidden_games,
+            commands::games::set_game_hidden,
             commands::games::list_game_collections,
             commands::games::save_game_collection,
             commands::games::delete_game_collection,
             commands::games::refresh_steam_metadata,
             commands::games::initialize_library,
             commands::games::refresh_library,
+            commands::games::get_itch_install_root,
+            commands::games::set_itch_install_root,
             commands::games::get_game_sessions,
             commands::games::get_heroic_status,
             commands::games::open_heroic_launcher,
             commands::games::open_epic_launcher,
             commands::games::launch_game_by_id,
+            commands::social_activity::join_steam_lobby,
+            commands::social_activity::discord_presence,
             commands::games::set_game_favorite,
             commands::games::set_game_cover,
             commands::profiles::get_game_profile,
@@ -36,6 +73,7 @@ pub fn run() {
             commands::games::get_gamemode_config,
             commands::games::update_gamemode_config,
             commands::performance::get_performance_metrics,
+            commands::hardware_sensors::get_hardware_sensors,
             commands::performance::get_gpu_metrics,
             commands::frames::get_frame_capture_status,
             commands::frames::get_frame_stats,
@@ -49,6 +87,8 @@ pub fn run() {
             commands::hud::send_hud_voice_action,
             commands::saves::get_save_manager_state,
             commands::saves::register_save_folder,
+            commands::saves::set_save_protection,
+            commands::saves::link_save_folder,
             commands::saves::remove_save_folder,
             commands::saves::create_save_backup,
             commands::saves::auto_backup_on_game_exit,
@@ -68,6 +108,7 @@ pub fn run() {
             commands::performance::get_default_keep_running,
             commands::compatibility::get_game_compatibility,
             commands::compatibility::refresh_game_compatibility,
+            commands::compatibility::save_compatibility_evidence,
             commands::performance::set_power_profile,
             commands::performance::reduce_app_memory,
             commands::performance::get_mem_reduct_status,
@@ -95,6 +136,8 @@ pub fn run() {
             commands::audio::get_mumble_status,
             commands::audio::launch_mumble,
             commands::audio::list_audio_devices,
+            commands::mixer::mixer_list,
+            commands::mixer::mixer_set,
             #[cfg(windows)]
             commands::screen_capture::list_native_poc_windows,
             #[cfg(windows)]
@@ -144,6 +187,8 @@ pub fn run() {
         .expect("error while building GAMING-OCD desktop application")
         .run(|_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                commands::display::revert_on_exit();
+                commands::replay::replay_hotkey_stop();
                 commands::hud::cleanup_hud();
                 commands::frames::stop_active_capture();
                 commands::recording::flush_all_recordings();

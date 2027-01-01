@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from 'react';
-import { AudioLines, Cpu, Gamepad2, House, LayoutDashboard, Library, MessageCircle, Radio, Settings2, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, Clapperboard, Cpu, Gamepad2, House, LayoutDashboard, Library, Lightbulb, MessageCircle, Monitor, Radio, Settings2, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { ShineBorder } from '../motion/GccMotion';
 import { APP_NAME } from '../../branding';
 
@@ -8,9 +8,14 @@ export interface NavigationItem { id: string; label: string; icon: LucideIcon }
 export const navItems: NavigationItem[] = [
   { id: 'home', label: 'Base', icon: House },
   { id: 'library', label: 'Vault', icon: Library },
-  { id: 'profiles', label: 'Armory', icon: LayoutDashboard },
+  { id: 'profiles', label: 'Game Center', icon: LayoutDashboard },
   { id: 'performance', label: 'Boost', icon: Cpu },
   { id: 'streaming', label: 'Broadcast', icon: Radio },
+  { id: 'replay', label: 'Replay', icon: Clapperboard },
+  { id: 'display', label: 'Display', icon: Monitor },
+  { id: 'devices', label: 'Devices', icon: Gamepad2 },
+  { id: 'lighting', label: 'Lighting', icon: Lightbulb },
+  { id: 'deck', label: 'ONYX Deck', icon: SlidersHorizontal },
   { id: 'audio', label: 'Comms', icon: AudioLines },
   { id: 'communication', label: 'Squad', icon: MessageCircle },
   { id: 'settings', label: 'Rig', icon: Settings2 },

@@ -23,8 +23,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+      - name: Verify release configuration and signing key pair
+        shell: pwsh
+        env:
+          ONYX_UPDATER_PUBLIC_KEY: ${{ vars.ONYX_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GCC_RELEASES_TOKEN: ${{ secrets.GCC_RELEASES_TOKEN }}
+        run: |
+          ./scripts/Test-WindowsRelease.ps1 -Tag '${{ github.ref_name }}'
+          ./scripts/Prepare-UpdaterRelease.ps1 -Tag '${{ github.ref_name }}'
       - name: Build signed Tauri bundles
-        uses: tauri-apps/tauri-action@action-v1.0.0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GCC_RELEASES_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -38,4 +48,12 @@ jobs:
           repo: GAMING-OCD-Releases
           releaseCommitish: main
           projectPath: apps/desktop
-          args: --bundles nsis
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --bundles nsis --config src-tauri/updater.release.local.json
+      - name: Verify draft updater manifest and installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GCC_RELEASES_TOKEN }}
+          ONYX_UPDATER_PUBLIC_KEY: ${{ vars.ONYX_UPDATER_PUBLIC_KEY }}
+        run: ./scripts/Test-UpdaterRelease.ps1 -Tag '${{ github.ref_name }}'

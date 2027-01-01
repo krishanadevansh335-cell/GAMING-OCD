@@ -37,12 +37,14 @@ mod steam_social;
 mod voice;
 mod squad_voice;
 mod soundboard;
+mod game_activity;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) db: PgPool,
     pub(crate) presence: broadcast::Sender<ServerEvent>,
     connections: Arc<Mutex<HashMap<Uuid, usize>>>,
+    activities: Arc<Mutex<HashMap<Uuid, game_activity::Activity>>>,
 }
 impl AppState {
     fn new(db: PgPool, presence: broadcast::Sender<ServerEvent>) -> Self {
@@ -50,6 +52,7 @@ impl AppState {
             db,
             presence,
             connections: Arc::default(),
+            activities: Arc::default(),
         }
     }
 
@@ -144,7 +147,12 @@ fn build_router(state: AppState) -> Router {
     Router::new()
         .route(
             "/v1/health",
-            get(|| async { Json(serde_json::json!({"status":"ok"})) }),
+            get(|State(state): State<AppState>| async move {
+                match sqlx::query("SELECT 1").execute(&state.db).await {
+                    Ok(_) => (StatusCode::OK, Json(serde_json::json!({"status":"ok"}))),
+                    Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status":"unavailable"}))),
+                }
+            }),
         )
         .route("/v1/auth/register", post(register))
         .route("/v1/auth/login", post(login))
@@ -152,6 +160,7 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/me", get(get_profile).patch(update_profile))
         .route("/v1/events", get(websocket))
         .merge(social::routes())
+        .merge(game_activity::routes())
         .merge(party_invitations::routes())
         .merge(steam_social::routes())
         .merge(voice::routes())

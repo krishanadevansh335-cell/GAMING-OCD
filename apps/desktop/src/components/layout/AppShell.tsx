@@ -7,8 +7,6 @@ import { Topbar } from './Topbar';
 import { ModalLayer } from '../common/Modal';
 import { NotificationLayer } from '../common/NotificationLayer';
 import { UpdatePrompt } from '../common/UpdatePrompt';
-import { usePreferencesStore } from '../../store/usePreferencesStore';
-import { useUpdaterStore } from '../../store/useUpdaterStore';
 
 interface AppShellProps {
   page: PageId;
@@ -18,8 +16,6 @@ interface AppShellProps {
 
 export function AppShell({ page, onNavigate, children }: AppShellProps) {
   const [version, setVersion] = useState('0.0.01');
-  const autoCheckUpdates = usePreferencesStore((s) => s.autoCheckUpdates);
-  const checkForUpdate = useUpdaterStore((s) => s.checkForUpdate);
 
   useEffect(() => {
     void invoke<string>('app_version')
@@ -28,10 +24,6 @@ export function AppShell({ page, onNavigate, children }: AppShellProps) {
       })
       .catch(() => undefined);
   }, []);
-
-  useEffect(() => {
-    if (autoCheckUpdates) void checkForUpdate();
-  }, [autoCheckUpdates, checkForUpdate]);
 
   return (
     <div className="relative flex h-[100dvh] w-screen min-h-0 overflow-hidden bg-[#070908] text-[#EEF2EF]">

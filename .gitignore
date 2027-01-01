@@ -15,6 +15,7 @@ target/
 # Tauri
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/updater.release.local.json
 
 # Logs & Diagnostics
 logs/

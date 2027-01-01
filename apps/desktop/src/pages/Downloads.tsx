@@ -23,6 +23,7 @@ export function DownloadsPage() {
     contentLength,
     checkForUpdate,
     installUpdate,
+    restartApp,
   } = useUpdaterStore();
   const busy = status === 'checking' || status === 'downloading' || status === 'installing';
   const progress = contentLength ? Math.min(100, Math.round(downloadedBytes / contentLength * 100)) : null;
@@ -33,8 +34,9 @@ export function DownloadsPage() {
     'up-to-date': 'GCC is up to date.',
     downloading: 'Downloading the signed GCC update…',
     installing: 'Installing the update and restarting GCC…',
+    'restart-required': 'The update is installed. Restart the launcher to continue.',
     error: error ?? 'The update check failed.',
-    unsupported: 'Update checks are available in the installed desktop app.',
+    unsupported: error ?? 'Update checks are available in the installed desktop app.',
   }[status];
 
   return (
@@ -71,6 +73,7 @@ export function DownloadsPage() {
             {pendingUpdate && status === 'available' && <Button variant="crimson" size="sm" disabled={!desktop} icon={<Download size={14} />} onClick={() => void installUpdate()}>
               Install {pendingUpdate.version} and restart
             </Button>}
+            {status === 'restart-required' && <Button variant="crimson" size="sm" onClick={() => void restartApp()}>Restart launcher</Button>}
           </div>
         </section>
 

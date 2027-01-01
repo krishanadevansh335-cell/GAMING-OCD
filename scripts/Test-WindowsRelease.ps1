@@ -37,9 +37,10 @@ try {
 
     if ($VerifyBundles) {
         $bundle = Join-Path $metadata.target_directory 'release/bundle'
-        $msi = @(Get-ChildItem (Join-Path $bundle 'msi') -Filter '*.msi' -File)
-        $nsis = @(Get-ChildItem (Join-Path $bundle 'nsis') -Filter '*-setup.exe' -File)
-        if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected exactly one MSI and one NSIS installer. Clean stale bundle outputs before building.' }
+        $prefix = "$($tauri.productName)_${version}_"
+        $msi = @(Get-ChildItem (Join-Path $bundle 'msi') -Filter '*.msi' -File | Where-Object { $_.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        $nsis = @(Get-ChildItem (Join-Path $bundle 'nsis') -Filter '*-setup.exe' -File | Where-Object { $_.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected exactly one MSI and one NSIS installer for the current product and version.' }
         $files = @($msi[0], $nsis[0])
         $hashLines = foreach ($file in $files) {
             if ($file.Length -eq 0 -or $file.Name -notlike "*$version*") { throw "Invalid installer: $($file.Name)" }

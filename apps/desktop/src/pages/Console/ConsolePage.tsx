@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Gamepad2, LayoutGrid, Play, SlidersHorizontal } from 'lucide-react';
 import { Artwork } from '../../components/Artwork';
-import { gameCoverUrl } from '../../services/artwork';
+import { gameCoverUrl, isArtworkReference } from '../../services/artwork';
 import { displayFontForGame } from '../../services/adaptiveTypography';
 import { describeLaunchOutcome } from '../../services/libraryModel.mjs';
 import { useAppearanceStore } from '../../stores/useAppearanceStore';
 import { useGameStore } from '../../stores/useGameStore';
 import { directionalTarget, padDirection, type Direction } from './consoleNavigation';
+import { preferredGamepad, readDevicePreferences } from '../../services/devicePreferences';
 
 function moveFocus(root: HTMLElement, direction: Direction) {
   const items = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-console-nav]:not(:disabled)'))
@@ -33,10 +34,11 @@ function useConsoleNavigation(root: React.RefObject<HTMLDivElement>, onExit: () 
     let lastMove = 0;
     let previousButtons: boolean[] = [];
     let previousPad: string | null = null;
+    const devicePreferences = readDevicePreferences();
     const poll = (time: number) => {
       let pad: Gamepad | undefined;
       try {
-        pad = Array.from(navigator.getGamepads?.() ?? []).find(p => p?.connected) ?? undefined;
+        pad = preferredGamepad(Array.from(navigator.getGamepads?.() ?? []), devicePreferences.preferredPad);
       } catch {
         // Some webviews restrict Gamepad access. Keyboard navigation remains available.
       }
@@ -54,7 +56,7 @@ function useConsoleNavigation(root: React.RefObject<HTMLDivElement>, onExit: () 
         }
         const x = pad.axes[0] ?? 0;
         const y = pad.axes[1] ?? 0;
-        const direction = padDirection(buttons, x, y);
+        const direction = padDirection(buttons, x, y, devicePreferences.deadzone);
         if (direction && time - lastMove > 180) { moveFocus(element, direction); lastMove = time; }
         previousButtons = buttons;
       } else { previousButtons = []; previousPad = null; }
@@ -78,7 +80,7 @@ export function ConsolePage({ onExit, notice }: { onExit: () => void; notice: st
   const [message, setMessage] = useState('');
   const [launching, setLaunching] = useState(false);
   const selected = playable.find(game => game.id === selectedId) ?? playable[0];
-  const background = selected?.metadata?.background_art?.startsWith('https://')
+  const background = isArtworkReference(selected?.metadata?.background_art)
     ? selected.metadata.background_art : selected ? gameCoverUrl(selected) : undefined;
   useConsoleNavigation(root, onExit);
 

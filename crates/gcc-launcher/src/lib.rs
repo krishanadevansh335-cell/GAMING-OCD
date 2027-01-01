@@ -71,6 +71,53 @@ impl LauncherService {
         }
 
         match &game.launch_action {
+            LaunchAction::XboxApp { aumid } => {
+                let valid_id = aumid.split_once('!').is_some_and(|(family, app)| {
+                    !family.is_empty() && !app.is_empty() && !app.contains('!')
+                        && family.bytes().chain(app.bytes()).all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                });
+                if game.provider_game_id.provider != ProviderId::Xbox || !valid_id
+                    || game.provider_game_id.external_id != *aumid
+                    || !request.arguments.is_empty() || !game.launch_arguments.is_empty()
+                {
+                    return Err(GccError::Launch("Xbox launch identity is invalid. Rescan the library.".into()));
+                }
+                #[cfg(windows)]
+                {
+                    let root = std::env::var_os("SystemRoot").ok_or_else(|| GccError::Launch("Windows system directory is unavailable.".into()))?;
+                    Command::new(Path::new(&root).join("explorer.exe"))
+                        .arg(format!("shell:AppsFolder\\{aumid}")).spawn()
+                        .map_err(|error| GccError::Launch(format!("Could not open the Xbox game: {error}")))?;
+                    Ok(LaunchExecution::HandedOff(LaunchOutcome::ClientHandoff {
+                        game_id: game.id.clone(), game_title: game.title.clone(), provider: ProviderId::Xbox,
+                    }))
+                }
+                #[cfg(not(windows))]
+                Err(GccError::Launch("Xbox games require Windows.".into()))
+            }
+            LaunchAction::RiotClient { path, product, patchline } => {
+                if game.provider_game_id.provider != ProviderId::Riot
+                    || !request.arguments.is_empty() || !game.launch_arguments.is_empty()
+                    || !matches!(product.as_str(), "valorant" | "league_of_legends" | "legends_of_runeterra")
+                    || patchline != "live"
+                    || game.provider_game_id.external_id != format!("{product}.{patchline}")
+                    || !Path::new(path).file_name().is_some_and(|name| name.eq_ignore_ascii_case("RiotClientServices.exe"))
+                    || !Path::new(path).is_file()
+                    || !game.install_directory.as_deref().is_some_and(|dir| Path::new(dir).is_dir())
+                {
+                    return Err(GccError::Launch("Riot Client installation or launch details are invalid. Rescan the library.".into()));
+                }
+                Command::new(path)
+                    .arg(format!("--launch-product={product}"))
+                    .arg(format!("--launch-patchline={patchline}"))
+                    .spawn()
+                    .map_err(|error| GccError::Launch(format!("Could not open Riot Client: {error}")))?;
+                Ok(LaunchExecution::HandedOff(LaunchOutcome::ClientHandoff {
+                    game_id: game.id.clone(),
+                    game_title: game.title.clone(),
+                    provider: ProviderId::Riot,
+                }))
+            }
             LaunchAction::Executable { path } => {
                 validate_arguments(&game.launch_arguments, &request.arguments)?;
                 let executable = Path::new(path);
@@ -130,6 +177,16 @@ impl LauncherService {
                     )));
                 }
                 validate_store_uri(game.provider_game_id.provider, uri)?;
+                if game.provider_game_id.provider == ProviderId::Amazon
+                    && uri != &format!("amazon-games://play/{}", game.provider_game_id.external_id)
+                {
+                    return Err(GccError::Launch("Amazon Games launch identity does not match the selected game.".into()));
+                }
+                if game.provider_game_id.provider == ProviderId::Itch
+                    && uri != &format!("itch://install?game_id={}&launch", game.provider_game_id.external_id)
+                {
+                    return Err(GccError::Launch("itch.io launch identity does not match the selected game.".into()));
+                }
                 handoff(uri).map_err(GccError::Launch)?;
                 Ok(LaunchExecution::HandedOff(LaunchOutcome::ClientHandoff {
                     game_id: game.id.clone(),
@@ -389,7 +446,22 @@ fn validate_store_uri(provider: ProviderId, uri: &str) -> Result<()> {
         ProviderId::Steam => uri.starts_with("steam://"),
         ProviderId::Epic => uri.starts_with("com.epicgames.launcher://apps/"),
         ProviderId::Heroic => uri.starts_with("heroic://launch?"),
+        ProviderId::Ubisoft => uri.strip_prefix("uplay://launch/")
+            .and_then(|value| value.strip_suffix("/0"))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())),
+        ProviderId::BattleNet => matches!(uri.strip_prefix("battlenet://"),
+            Some("Pro" | "Fen" | "WoW" | "WoWC" | "D3" | "WTCG" | "Hero" | "S2" | "S1" | "W3" | "OSI")),
         ProviderId::Manual => false,
+        ProviderId::Ea => false,
+        ProviderId::Riot => false,
+        ProviderId::Xbox => false,
+        ProviderId::Amazon => uri.strip_prefix("amazon-games://play/")
+            .is_some_and(|id| !id.is_empty() && id.len() <= 128
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                && !id.starts_with('.') && !id.contains("..")),
+        ProviderId::Itch => uri.strip_prefix("itch://install?game_id=")
+            .and_then(|value| value.strip_suffix("&launch"))
+            .is_some_and(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())),
     };
     if !valid {
         return Err(GccError::Launch(format!(
@@ -663,6 +735,34 @@ mod tests {
             ensure_steam_launch_context().is_err(),
             steam_launch_context_is_restricted(current_integrity)
         );
+    }
+
+    #[test]
+    fn xbox_rejects_invalid_or_mismatched_identity() {
+        let mut selected = game(LaunchAction::XboxApp { aumid: "Package!Game&bad".into() });
+        selected.provider_game_id = ProviderGameId::new(ProviderId::Xbox, "Package!Game&bad");
+        selected.launch_arguments.clear();
+        let request = LaunchRequest { game_id: selected.id.clone(), launch_token: Uuid::new_v4(), arguments: vec![] };
+        assert!(LauncherService::new().launch_with_context(&selected, &request, |_| Ok(()), || Ok(())).is_err());
+        selected.launch_action = LaunchAction::XboxApp { aumid: "Package!Game".into() };
+        assert!(LauncherService::new().launch_with_context(&selected, &request, |_| Ok(()), || Ok(())).is_err());
+    }
+
+    #[test]
+    fn riot_client_rejects_untrusted_launch_parameters() {
+        let mut selected = game(LaunchAction::RiotClient {
+            path: "RiotClientServices.exe".into(),
+            product: "valorant --other".into(),
+            patchline: "live".into(),
+        });
+        selected.provider_game_id = ProviderGameId::new(ProviderId::Riot, "valorant.live");
+        selected.launch_arguments.clear();
+        let request = LaunchRequest {
+            game_id: selected.id.clone(),
+            launch_token: Uuid::new_v4(),
+            arguments: vec![],
+        };
+        assert!(LauncherService::new().launch_with_context(&selected, &request, |_| Ok(()), || Ok(())).is_err());
     }
 
     #[test]

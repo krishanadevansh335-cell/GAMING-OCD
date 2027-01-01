@@ -87,9 +87,9 @@ export const tauriBridge = {
     return await command<LaunchOutcome>('launch_game_by_id', { id: gameId, arguments: [] });
   },
 
-  async requestReboot(targetOs: string): Promise<string> {
+  async requestReboot(targetOs: string, confirmation: 'RESTART'): Promise<string> {
     if (!isTauri()) throw new Error('OS handoff is unavailable in browser preview.');
-    return await command<string>('request_os_reboot', { targetOs });
+    return await command<string>('request_os_reboot', { targetOs, confirmation });
   },
 
   async getGameModeConfig(): Promise<GameModeConfig> {

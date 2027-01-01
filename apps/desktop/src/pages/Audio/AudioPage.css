@@ -204,3 +204,23 @@
 .gcc-audio-outline-button:hover {
   background: var(--ph-accent) !important;
 }
+.onyx-mixer { display: grid; gap: 22px; padding: 22px 0; }
+.onyx-mixer-header, .onyx-mixer-snapshot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+.onyx-mixer-header h2 { font-size: 1.65rem; font-weight: 700; }
+.onyx-mixer-header p, .onyx-mixer-snapshot p { color: var(--gcc-muted, #c3a9af); font-size: .88rem; }
+.onyx-mixer-label { font-size: .9rem; font-weight: 650; letter-spacing: .02em; }
+.onyx-mixer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.onyx-mixer-strip { min-width: 0; border: 1px solid #a06b744f; border-radius: 16px; padding: 16px; background: #381b246b; }
+.onyx-mixer-strip.is-master { margin-top: 10px; background: linear-gradient(120deg, #762b3966, #381b244d); }
+.onyx-mixer-strip-head, .onyx-mixer-fader { display: flex; align-items: center; gap: 12px; }
+.onyx-mixer-strip-head > div { flex: 1; }
+.onyx-mixer-strip-head h3 { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.onyx-mixer-strip-head p { font-size: .75rem; color: var(--gcc-muted, #c3a9af); }
+.onyx-mixer-icon { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; background: #a4405140; }
+.onyx-mixer-fader { margin-top: 16px; }
+.onyx-mixer-fader input { flex: 1; min-width: 0; accent-color: #ff5867; cursor: pointer; }
+.onyx-mixer-fader output { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; font-size: .85rem; }
+.onyx-mixer-meter { height: 4px; margin-top: 10px; border-radius: 4px; background: #0004; overflow: hidden; }
+.onyx-mixer-meter span { display: block; height: 100%; background: #ff6872; transition: width 160ms linear; }
+@media (prefers-reduced-motion: reduce) { .onyx-mixer-meter span { transition: none; } }
+.onyx-mixer-snapshot { border-top: 1px solid #a06b744f; padding-top: 16px; }

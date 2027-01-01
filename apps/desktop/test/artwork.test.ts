@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cachedArtwork, gameCoverUrl, rememberCustomCover } from '../src/services/artwork';
+import { cachedArtwork, forgetCustomCover, gameCoverUrl, isArtworkReference, rememberCustomCover } from '../src/services/artwork';
 import type { Game } from '../src/types/game';
 import apexCover from '../src/assets/dashboard/night-operators.png';
 import nocturnalCover from '../src/assets/dashboard/crimson-temple.png';
@@ -34,5 +34,17 @@ describe('game cover artwork', () => {
     rememberCustomCover('Apex Legends', 'https://example.com/custom.jpg');
     expect(gameCoverUrl(game('Apex Legends'))).toBe('https://example.com/custom.jpg');
     expect(gameCoverUrl(game('Nocturnal'))).toBe(nocturnalCover);
+    forgetCustomCover('Apex Legends');
+    expect(gameCoverUrl(game('Apex Legends'))).toBe(apexCover);
+  });
+
+  it('accepts only well-formed local artwork references', () => {
+    const reference = 'onyx-artwork:' + 'a'.repeat(64);
+    expect(isArtworkReference(reference)).toBe(true);
+    expect(isArtworkReference('onyx-artwork:../secret')).toBe(false);
+    expect(gameCoverUrl({ ...game('Other'), metadata: { cover_art: reference } })).toBe(reference);
+    expect(gameCoverUrl({ ...game('Apex Legends'), metadata: {
+      cover_art: 'https://cdn.cloudflare.steamstatic.com/custom.jpg', cover_is_custom: true,
+    } })).toBe('https://cdn.cloudflare.steamstatic.com/custom.jpg');
   });
 });

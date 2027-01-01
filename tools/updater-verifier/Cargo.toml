@@ -1,0 +1,10 @@
+[package]
+name = "onyx-updater-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.22"
+minisign-verify = "0.3.2"

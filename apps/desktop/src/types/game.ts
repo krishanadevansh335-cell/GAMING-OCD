@@ -1,4 +1,4 @@
-export type Platform = 'Steam' | 'Heroic' | 'Epic' | 'Gog' | 'Manual';
+export type Platform = 'Steam' | 'Heroic' | 'Epic' | 'Gog' | 'Ubisoft' | 'BattleNet' | 'Ea' | 'Riot' | 'Xbox' | 'Amazon' | 'Itch' | 'Manual';
 
 export interface GameCollection {
   id: number;
@@ -14,14 +14,14 @@ export interface Game {
   target: 'NativeWindows' | 'NativeLinux' | string;
   is_favorite: boolean;
   is_installed: boolean;
-  provider_game_id: { provider: 'steam' | 'epic' | 'heroic' | 'manual'; external_id: string };
-  launch_action: { kind: 'executable'; path: string } | { kind: 'store_uri'; uri: string } | { kind: 'unsupported'; reason: string };
+  provider_game_id: { provider: 'steam' | 'epic' | 'heroic' | 'ubisoft' | 'battlenet' | 'ea' | 'riot' | 'xbox' | 'amazon' | 'itch' | 'manual'; external_id: string };
+  launch_action: { kind: 'executable'; path: string } | { kind: 'store_uri'; uri: string } | { kind: 'riot_client'; path: string; product: string; patchline: string } | { kind: 'xbox_app'; aumid: string } | { kind: 'unsupported'; reason: string };
   install_directory?: string | null;
   launch_arguments: string[];
   legacy_ids: string[];
   banner_image?: string;
   metadata?: {
-    cover_art?: string | null; background_art?: string | null; icon_art?: string | null;
+    cover_art?: string | null; cover_is_custom?: boolean; background_art?: string | null; icon_art?: string | null;
     description?: string | null; developer?: string | null; publisher?: string | null;
     release_date?: string | null; genres?: string[]; source?: string | null; source_url?: string | null;
   };

@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 use std::path::Path;
 
-const CURRENT_SCHEMA_VERSION: i64 = 6;
+const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MusicFolderRecord {
@@ -113,6 +113,53 @@ impl GameProfile {
 }
 
 impl LocalDatabase {
+    pub fn string_preference(&self, key: &str) -> Result<Option<String>> {
+        let value: Option<String> = self.connection.query_row(
+            "SELECT value_json FROM preferences WHERE key = ?1", [key], |row| row.get(0)
+        ).optional().map_err(database_error)?;
+        value.map(|json| serde_json::from_str(&json).map_err(GccError::from)).transpose()
+    }
+
+    pub fn set_string_preference(&self, key: &str, value: &str) -> Result<()> {
+        let json = serde_json::to_string(value).map_err(GccError::from)?;
+        self.connection.execute(
+            "INSERT INTO preferences(key,value_json) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+            params![key, json],
+        ).map_err(database_error)?;
+        Ok(())
+    }
+    /// Relink a manually imported executable without changing the game ID or its history.
+    pub fn relink_manual_game(&mut self, id: &GameId, replacement: &GameEntry) -> Result<()> {
+        if replacement.provider_game_id.provider != ProviderId::Manual {
+            return Err(GccError::Database("Only manual games can be relinked.".into()));
+        }
+        let tx = self.connection.transaction().map_err(database_error)?;
+        let row = find_game_row(&tx, id)?;
+        let platform: Option<String> = tx.query_row(
+            "SELECT platform_id FROM external_game_ids WHERE game_id=?1 AND provider_id='manual'",
+            [row], |r| r.get(0),
+        ).optional().map_err(database_error)?;
+        let Some(platform) = platform else {
+            return Err(GccError::Database("Only manual games can be relinked.".into()));
+        };
+        let LaunchAction::Executable { path } = &replacement.launch_action else {
+            return Err(GccError::Database("A game executable is required.".into()));
+        };
+        let collision: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM external_game_ids WHERE provider_id='manual' AND external_id=?1 AND game_id<>?2)",
+            params![replacement.provider_game_id.external_id, row], |r| r.get(0),
+        ).map_err(database_error)?;
+        if collision {
+            return Err(GccError::Database("That executable is already in the library.".into()));
+        }
+        tx.execute("UPDATE external_game_ids SET external_id=?1 WHERE game_id=?2 AND provider_id='manual'",
+            params![replacement.provider_game_id.external_id, row]).map_err(database_error)?;
+        tx.execute("UPDATE installations SET install_directory=?1, executable_path=?2, installed=1 WHERE game_id=?3 AND platform_id=?4",
+            params![replacement.install_directory, path, row, platform]).map_err(database_error)?;
+        tx.execute("UPDATE launch_configs SET launch_action_json=?1 WHERE game_id=?2 AND platform_id=?3",
+            params![serde_json::to_string(&replacement.launch_action).map_err(GccError::from)?, row, platform]).map_err(database_error)?;
+        tx.commit().map_err(database_error)
+    }
     /// Claim a running session only if its recorded owner has not changed.
     pub fn claim_running_session(
         &self,
@@ -441,6 +488,24 @@ impl LocalDatabase {
                 .map_err(database_error)?;
             transaction.commit().map_err(database_error)?;
             version = 6;
+        }
+
+        if version < 7 {
+            let transaction = connection.transaction().map_err(database_error)?;
+            transaction.execute_batch(
+                "CREATE TABLE game_artwork_overrides (
+                    gcc_id TEXT NOT NULL REFERENCES games(gcc_id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL CHECK(kind IN ('cover', 'background')),
+                    reference TEXT NOT NULL,
+                    PRIMARY KEY(gcc_id, kind)
+                 );
+                 CREATE TABLE hidden_games (
+                    gcc_id TEXT PRIMARY KEY REFERENCES games(gcc_id) ON DELETE CASCADE
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (7);"
+            ).map_err(database_error)?;
+            transaction.commit().map_err(database_error)?;
+            version = 7;
         }
 
         if version != CURRENT_SCHEMA_VERSION {
@@ -921,6 +986,7 @@ impl LocalDatabase {
     }
 
     pub fn get_all_games(&self) -> Result<Vec<GameEntry>> {
+        let overrides = self.artwork_overrides()?;
         let mut statement = self
             .connection
             .prepare(
@@ -988,7 +1054,14 @@ impl LocalDatabase {
             } else {
                 serde_json::from_str(&launch_action_json).map_err(GccError::from)?
             };
-            let metadata = serde_json::from_str(&metadata_json).map_err(GccError::from)?;
+            let mut metadata: gcc_core::GameMetadata = serde_json::from_str(&metadata_json).map_err(GccError::from)?;
+            if let Some(cover) = overrides.get(&(gcc_id.clone(), "cover".to_owned())) {
+                metadata.cover_art = Some(cover.clone());
+                metadata.cover_is_custom = true;
+            }
+            if let Some(background) = overrides.get(&(gcc_id.clone(), "background".to_owned())) {
+                metadata.background_art = Some(background.clone());
+            }
             let launch_arguments = serde_json::from_str(&arguments_json).map_err(GccError::from)?;
             let target =
                 serde_json::from_str(&target_json).unwrap_or_else(|_| match target_json.as_str() {
@@ -1016,6 +1089,53 @@ impl LocalDatabase {
             });
         }
         Ok(games)
+    }
+
+    fn artwork_overrides(&self) -> Result<std::collections::HashMap<(String, String), String>> {
+        let mut statement = self.connection
+            .prepare("SELECT gcc_id, kind, reference FROM game_artwork_overrides")
+            .map_err(database_error)?;
+        let rows = statement.query_map([], |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
+        }).map_err(database_error)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(database_error)
+    }
+
+    pub fn set_artwork_override(&self, id: &GameId, kind: &str, reference: Option<&str>) -> Result<()> {
+        self.game_row_id(id)?;
+        if !matches!(kind, "cover" | "background") {
+            return Err(GccError::Database("Invalid artwork kind.".into()));
+        }
+        match reference {
+            Some(value) => self.connection.execute(
+                "INSERT INTO game_artwork_overrides(gcc_id, kind, reference) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(gcc_id, kind) DO UPDATE SET reference=excluded.reference",
+                params![id.to_string(), kind, value],
+            ),
+            None => self.connection.execute(
+                "DELETE FROM game_artwork_overrides WHERE gcc_id=?1 AND kind=?2",
+                params![id.to_string(), kind],
+            ),
+        }.map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn hidden_game_ids(&self) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare("SELECT gcc_id FROM hidden_games ORDER BY gcc_id")
+            .map_err(database_error)?;
+        let rows = statement.query_map([], |row| row.get(0)).map_err(database_error)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(database_error)
+    }
+
+    /// Hiding is reversible and leaves provider identities, sessions and collections intact.
+    pub fn set_game_hidden(&self, id: &GameId, hidden: bool) -> Result<()> {
+        self.game_row_id(id)?;
+        if hidden {
+            self.connection.execute("INSERT OR IGNORE INTO hidden_games(gcc_id) VALUES (?1)", [id.to_string()])
+        } else {
+            self.connection.execute("DELETE FROM hidden_games WHERE gcc_id=?1", [id.to_string()])
+        }.map_err(database_error)?;
+        Ok(())
     }
 
     fn get_legacy_ids(&self, gcc_id: &str) -> Result<Vec<String>> {
@@ -1137,6 +1257,7 @@ impl LocalDatabase {
         let old: gcc_core::GameMetadata = serde_json::from_str(&stored).map_err(GccError::from)?;
         let metadata = gcc_core::GameMetadata {
             cover_art: old.cover_art.or(incoming.cover_art),
+            cover_is_custom: old.cover_is_custom,
             background_art: old.background_art.or(incoming.background_art),
             icon_art: old.icon_art.or(incoming.icon_art),
             description: incoming.description.or(old.description),
@@ -1436,6 +1557,13 @@ fn sync_game(transaction: &Transaction<'_>, game: &GameEntry) -> Result<()> {
         PlatformId::Heroic => "Heroic",
         PlatformId::Epic => "Epic Games Store",
         PlatformId::Gog => "GOG",
+        PlatformId::Ubisoft => "Ubisoft Connect",
+        PlatformId::BattleNet => "Battle.net",
+        PlatformId::Ea => "EA App",
+        PlatformId::Riot => "Riot Games",
+        PlatformId::Xbox => "Xbox / PC Game Pass",
+        PlatformId::Amazon => "Amazon Games",
+        PlatformId::Itch => "itch.io",
         PlatformId::Manual => "Manual",
     };
     transaction
@@ -1737,6 +1865,13 @@ fn parse_provider(provider: &str) -> Result<ProviderId> {
         "steam" => Ok(ProviderId::Steam),
         "epic" => Ok(ProviderId::Epic),
         "heroic" => Ok(ProviderId::Heroic),
+        "ubisoft" => Ok(ProviderId::Ubisoft),
+        "battlenet" => Ok(ProviderId::BattleNet),
+        "ea" => Ok(ProviderId::Ea),
+        "riot" => Ok(ProviderId::Riot),
+        "xbox" => Ok(ProviderId::Xbox),
+        "amazon" => Ok(ProviderId::Amazon),
+        "itch" => Ok(ProviderId::Itch),
         "manual" => Ok(ProviderId::Manual),
         "legacy" => Err(GccError::Database(
             "Legacy game identity could not be mapped to a provider.".into(),
@@ -1751,6 +1886,13 @@ fn parse_platform(platform: &str) -> Result<PlatformId> {
         "heroic" => Ok(PlatformId::Heroic),
         "epic" => Ok(PlatformId::Epic),
         "gog" => Ok(PlatformId::Gog),
+        "ubisoft" => Ok(PlatformId::Ubisoft),
+        "battlenet" => Ok(PlatformId::BattleNet),
+        "ea" => Ok(PlatformId::Ea),
+        "riot" => Ok(PlatformId::Riot),
+        "xbox" => Ok(PlatformId::Xbox),
+        "amazon" => Ok(PlatformId::Amazon),
+        "itch" => Ok(PlatformId::Itch),
         "manual" => Ok(PlatformId::Manual),
         value => Err(GccError::Database(format!("Unknown platform '{value}'."))),
     }
@@ -1823,6 +1965,33 @@ mod tests {
             legacy_ids: vec![format!("steam_{external_id}")],
             metadata: GameMetadata::default(),
         }
+    }
+
+    #[test]
+    fn relinking_manual_games_preserves_identity_and_rejects_collisions() {
+        let mut db = LocalDatabase::new();
+        let manual = |name: &str, path: &str| {
+            let mut entry = game(name, path);
+            entry.provider_game_id = ProviderGameId::new(ProviderId::Manual, path);
+            entry.id = GameId::for_provider_game(&entry.provider_game_id);
+            entry.platform = PlatformId::Manual;
+            entry.launch_action = LaunchAction::Executable { path: path.into() };
+            entry
+        };
+        let first = manual("First", "old.exe");
+        let second = manual("Second", "other.exe");
+        db.sync_discovered_games(&[first.clone(), second.clone()], &[ProviderId::Manual]).unwrap();
+        db.set_favorite(&first.id, true).unwrap();
+        assert!(db.relink_manual_game(&first.id, &second).is_err());
+        let replacement = manual("First", "new.exe");
+        db.relink_manual_game(&first.id, &replacement).unwrap();
+        let saved = db.get_all_games().unwrap().into_iter().find(|g| g.id == first.id).unwrap();
+        assert!(saved.is_favorite);
+        assert_eq!(saved.provider_game_id.external_id, "new.exe");
+        assert_eq!(saved.launch_action, replacement.launch_action);
+        let store = game("Store", "123");
+        db.sync_discovered_games(&[store.clone()], &[ProviderId::Steam]).unwrap();
+        assert!(db.relink_manual_game(&store.id, &replacement).is_err());
     }
 
     #[test]
@@ -1935,6 +2104,8 @@ mod tests {
             "legacy_game_ids",
             "provider_scan_state",
             "performance_benchmarks",
+            "game_artwork_overrides",
+            "hidden_games",
         ] {
             let exists = db
                 .connection
@@ -1946,6 +2117,35 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing migrated table {table}");
         }
+    }
+
+    #[test]
+    fn custom_art_and_hidden_games_survive_rescans_without_losing_history() {
+        let mut db = LocalDatabase::open_in_memory().unwrap();
+        let entry = game("Example", "42");
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam]).unwrap();
+        let session = GameSessionRecord {
+            id: GameId::new().as_uuid(), game_id: entry.id.clone(),
+            status: GameSessionStatus::Exited, started_at: timestamp_now(),
+            ended_at: Some(timestamp_now()), playtime_seconds: 60,
+            process_pid: None, details: serde_json::json!({}),
+        };
+        db.insert_session(&session).unwrap();
+        db.set_artwork_override(&entry.id, "cover", Some("onyx-artwork:abc")).unwrap();
+        db.set_artwork_override(&entry.id, "background", Some("https://example.com/bg.jpg")).unwrap();
+        db.set_game_hidden(&entry.id, true).unwrap();
+        db.sync_discovered_games(&[entry.clone()], &[ProviderId::Steam]).unwrap();
+        let saved = db.get_all_games().unwrap().remove(0);
+        assert_eq!(saved.metadata.cover_art.as_deref(), Some("onyx-artwork:abc"));
+        assert!(saved.metadata.cover_is_custom);
+        assert_eq!(saved.metadata.background_art.as_deref(), Some("https://example.com/bg.jpg"));
+        assert_eq!(db.hidden_game_ids().unwrap(), vec![entry.id.to_string()]);
+        assert_eq!(db.get_sessions(Some(&entry.id)).unwrap()[0].playtime_seconds, 60);
+        db.set_game_hidden(&entry.id, false).unwrap();
+        db.set_artwork_override(&entry.id, "cover", None).unwrap();
+        assert!(db.hidden_game_ids().unwrap().is_empty());
+        assert!(db.get_all_games().unwrap()[0].metadata.cover_art.is_none());
+        assert!(db.set_artwork_override(&entry.id, "unknown", None).is_err());
     }
 
     #[test]

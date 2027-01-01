@@ -5,7 +5,7 @@ use tauri::Manager;
 
 const MAX_IMAGE: usize = 5 * 1024 * 1024;
 
-fn allowed_url(raw: &str) -> Result<reqwest::Url, String> {
+pub(super) fn allowed_url(raw: &str) -> Result<reqwest::Url, String> {
     if raw.len() > 4096 {
         return Err("Artwork URL is too long.".into());
     }
@@ -51,9 +51,79 @@ fn cache_file(root: PathBuf, url: &str) -> PathBuf {
     root.join(format!("{:x}.image", Sha256::digest(url.as_bytes())))
 }
 
+fn artwork_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("artwork"))
+}
+
+fn local_path(root: &std::path::Path, reference: &str) -> Result<PathBuf, String> {
+    let hash = reference
+        .strip_prefix("onyx-artwork:")
+        .ok_or("Invalid local artwork reference.")?;
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid local artwork reference.".into());
+    }
+    Ok(root.join(format!("local-{hash}.image")))
+}
+
+#[tauri::command]
+pub fn set_game_artwork(
+    app: tauri::AppHandle,
+    id: gcc_core::GameId,
+    kind: String,
+    reference: Option<String>,
+) -> Result<(), String> {
+    if let Some(value) = &reference {
+        if value.starts_with("onyx-artwork:") {
+            if !local_path(&artwork_root(&app)?, value)?.is_file() {
+                return Err("Local artwork was not found.".into());
+            }
+        } else {
+            allowed_url(value)?;
+        }
+    }
+    super::games::database_for_app(&app)?
+        .set_artwork_override(&id, &kind, reference.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn import_game_artwork(
+    app: tauri::AppHandle,
+    id: gcc_core::GameId,
+    kind: String,
+    data: String,
+) -> Result<String, String> {
+    if !matches!(kind.as_str(), "cover" | "background") || data.len() > MAX_IMAGE.div_ceil(3) * 4 {
+        return Err("Choose a supported image under 5 MiB.".into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| "Invalid image data.")?;
+    if bytes.len() > MAX_IMAGE || image_mime(&bytes).is_none() {
+        return Err("Choose a PNG, JPEG, GIF or WebP image under 5 MiB.".into());
+    }
+    let reference = format!("onyx-artwork:{:x}", Sha256::digest(&bytes));
+    let root = artwork_root(&app)?;
+    let path = local_path(&root, &reference)?;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    if !path.exists() {
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    }
+    set_game_artwork(app, id, kind, Some(reference.clone()))?;
+    Ok(reference)
+}
+
 /// Cache trusted store artwork locally. Redirects and non-image responses are rejected.
 #[tauri::command]
 pub async fn get_cached_artwork(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    if url.starts_with("onyx-artwork:") {
+        let path = local_path(&artwork_root(&app)?, &url)?;
+        let bytes = std::fs::read(path).map_err(|_| "Local artwork was not found.")?;
+        let mime = image_mime(&bytes).ok_or("Unsupported artwork format.")?;
+        return Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
+    }
     let parsed = allowed_url(&url)?;
     let root = app
         .path()
@@ -134,5 +204,23 @@ mod tests {
         assert_eq!(image_mime(b"<svg/>"), None);
         assert_eq!(image_mime(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
         assert_eq!(image_mime(&[0xff, 0xd8, 0xff]), Some("image/jpeg"));
+    }
+
+    #[test]
+    fn local_artwork_references_cannot_escape_the_cache() {
+        let root = std::path::Path::new("artwork");
+        let hash = "a".repeat(64);
+        assert_eq!(
+            local_path(root, &format!("onyx-artwork:{hash}")).unwrap(),
+            root.join(format!("local-{hash}.image"))
+        );
+        for reference in [
+            "onyx-artwork:../secret",
+            "onyx-artwork:C:\\secret",
+            "invalid",
+        ] {
+            assert!(local_path(root, reference).is_err());
+        }
+        assert!(local_path(root, &format!("onyx-artwork:{}", "z".repeat(64))).is_err());
     }
 }

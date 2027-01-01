@@ -5,16 +5,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { useGameStore } from '../../stores/useGameStore';
 import { PanelState } from '../../components/PanelState';
 import { ShimmerButton, SpotlightCard } from '../../components/motion';
+import { CompatibilityEvidence, compatibilityAdvice, type CompatibilityRecord } from './CompatibilityEvidence';
 import './CompatibilityPage.css';
-
-interface CompatibilityRecord {
-  game_id: string;
-  platform: string;
-  status: string;
-  source: string;
-  source_url: string | null;
-  checked_at: string;
-}
 
 function tierColorFor(status?: string): string {
   if (!status) return '#94a3b8';
@@ -104,7 +96,8 @@ export function CompatibilityPage({ embedded = false }: { embedded?: boolean }) 
           {games.map((game, index) => {
             const gameRecords = records[game.id] ?? [];
             const isChecking = loading.includes(game.id);
-            const primaryStatus = gameRecords[0]?.status;
+            const advice = compatibilityAdvice(gameRecords);
+            const primaryStatus = gameRecords.find(r => r.source === 'ProtonDB')?.status;
             const tierColor = tierColorFor(primaryStatus);
             return (
               <SpotlightCard
@@ -166,6 +159,17 @@ export function CompatibilityPage({ embedded = false }: { embedded?: boolean }) 
                 )}
 
                 {errors[game.id] && <p role="alert" className="gcc-alert gcc-alert-err">{errors[game.id]}</p>}
+
+                <div className="space-y-1 text-xs text-[#d4beb2]">
+                  <p>{advice.os}</p>
+                  <p>Proton version · {advice.version ?? 'No reviewed version'}</p>
+                </div>
+                {game.platform === 'Steam' && <CompatibilityEvidence id={game.id} onSaved={record => {
+                  setRecords(current => ({
+                    ...current,
+                    [game.id]: [record, ...(current[game.id] ?? []).filter(r => r.source !== record.source || r.platform !== record.platform)],
+                  }));
+                }} />}
 
                 <div className="gcc-compat-card-foot">
                   <span className="text-[11px] text-[#bca69b]">

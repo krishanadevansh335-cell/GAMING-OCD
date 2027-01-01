@@ -1,3 +1,4 @@
+import { FriendActivity } from '../../features/social/FriendActivity';
 import { useDialogs } from '../../components/dialogs/DialogProvider';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { AccountSecurityPanel } from './AccountSecurityPanel';
@@ -201,6 +202,7 @@ export function CommunicationPage({ onConnectAccount }: { onConnectAccount?: () 
   if (connection !== 'connected') return <section className={`${card} gcc-social-gate p-6`}><h2 className="text-2xl font-bold">Social</h2><p className="mt-2 text-amber-300">Communication service: {connection}. Online messaging needs the local communication server and PostgreSQL.</p>{error&&<p role="alert" className="mt-3 text-rose-300">{error}</p>}</section>;
 
   return <div className="gcc-content-page gcc-social-page">
+    <FriendActivity friends={friends} userId={profile.id} />
     <header className="gcc-social-header"><div><p className="gcc-social-kicker">GCC SOCIAL</p><h1>Social</h1><p>Communities and conversations · signed in as @{profile.username}</p></div><div className="gcc-social-connection" role="status"><span/>{connection}</div></header>
     {error&&<p role="alert" className="rounded-lg border border-rose-800 bg-rose-950/30 p-3 text-sm text-rose-300">{error}</p>}
     <div className="gcc-social-grid">

@@ -70,6 +70,7 @@ pub fn parse_steam_details(
             .map(str::to_owned),
         genres,
         cover_art: steam_image(data.get("header_image")),
+        cover_is_custom: false,
         background_art: steam_image(data.get("background_raw"))
             .or_else(|| steam_image(data.get("background"))),
         icon_art: None,
@@ -142,7 +143,35 @@ mod tests {
             .expect("Steam did not return game details");
         assert!(!details.genres.is_empty());
         assert!(details.cover_art.is_some());
+        assert!(details.background_art.is_some());
         assert_eq!(details.source.as_deref(), Some("Steam Store"));
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        for url in [details.cover_art, details.background_art]
+            .into_iter()
+            .flatten()
+        {
+            let mut response = client
+                .get(url)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let first = response
+                .chunk()
+                .await
+                .unwrap()
+                .expect("Empty artwork response");
+            assert!(
+                first.starts_with(&[0xff, 0xd8, 0xff])
+                    || first.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || (first.len() >= 12 && &first[..4] == b"RIFF" && &first[8..12] == b"WEBP")
+            );
+        }
     }
     #[test]
     fn parses_store_details_and_rejects_untrusted_images() {

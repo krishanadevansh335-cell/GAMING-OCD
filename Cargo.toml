@@ -16,6 +16,7 @@ members = [
   "crates/gcc-gamemode-cli",
   "platform/windows",
   "platform/linux",
+  "tools/updater-verifier",
 ]
 
 [workspace.package]

@@ -16,6 +16,9 @@ export function UpdatePrompt() {
     downloadedBytes,
     contentLength,
     promptDismissed,
+    recoveryMessage,
+    dismissRecovery,
+    checkForUpdate,
     installUpdate,
     remindMeLater,
   } = useUpdaterStore();
@@ -25,6 +28,19 @@ export function UpdatePrompt() {
   const progress = contentLength
     ? Math.min(100, Math.round((downloadedBytes / contentLength) * 100))
     : null;
+
+  if (recoveryMessage) return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <section role="dialog" aria-modal="true" aria-labelledby="update-recovery-title" className="w-full max-w-lg rounded-2xl border border-[#72444a] bg-[#211117] p-6 shadow-2xl">
+        <h2 id="update-recovery-title" className="text-xl font-semibold text-white">Update interrupted</h2>
+        <p className="mt-2 text-sm text-[#d8c1bb]">{recoveryMessage}</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={dismissRecovery}>Dismiss</Button>
+          <Button variant="forest" size="sm" onClick={() => void checkForUpdate()}>Check for updates</Button>
+        </div>
+      </section>
+    </div>
+  );
 
   if (!visible) return null;
 
@@ -61,16 +77,16 @@ export function UpdatePrompt() {
             </p>
             <h2 id="gcc-update-title" className="mt-1 text-xl font-semibold text-[#EEF2EF]">
               {status === 'installing'
-                ? 'Restarting GCC to finish'
+                ? 'Verifying and installing update'
                 : status === 'downloading'
                   ? 'Downloading update'
                   : `GCC ${pendingUpdate?.version} is ready`}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[#A8B1AA]">
               {status === 'installing'
-                ? 'The signed update has been installed. GCC is relaunching.'
+                ? 'The launcher is verifying the package and starting the installer.'
                 : status === 'downloading'
-                  ? 'The update will install after your approval. GCC will close and restart to finish.'
+                  ? 'The update will install after your approval. Close running games before restarting the launcher.'
                   : `You are using ${pendingUpdate?.currentVersion}. Review the release notes, then choose when to install.`}
             </p>
 

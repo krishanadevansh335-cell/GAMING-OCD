@@ -1,3 +1,4 @@
+import { ActivitySettings } from '../../features/social/ActivitySettings';
 import React, { useState } from 'react';
 import { Globe, HardDrive, ShieldAlert, UserRound } from 'lucide-react';
 import { useLocalProfileStore } from '../../stores/useLocalProfileStore';
@@ -7,6 +8,7 @@ import { displayFonts, displayFontForGame, type DisplayFont } from '../../servic
 import { Card, CardHeader, CardTitle, CardDescription } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { PlatformHandoff } from './PlatformHandoff';
 
 export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
   const username = useLocalProfileStore(state => state.username);
@@ -26,6 +28,7 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
       </header>
 
       <div className="grid max-w-6xl gap-5 lg:grid-cols-2">
+        <ActivitySettings />
         <Card className="gcc-card space-y-4 lg:col-span-2">
           <CardHeader><CardTitle>Appearance</CardTitle><CardDescription>Theme and game title styling for this device.</CardDescription></CardHeader>
           <label className="block space-y-1 text-sm text-neutral-300">
@@ -60,6 +63,7 @@ export const SettingsPage: React.FC<{ onConnectAccount?: () => void }> = ({ onCo
             </> : <p className="text-xs text-neutral-400">Add a game in Game Launcher to customize its title font.</p>}
           </div>
         </Card>
+        <PlatformHandoff />
         <Card className="gcc-card flex flex-col gap-4 lg:col-span-2">
           <div className="flex flex-wrap items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl border border-emerald-800/50 bg-emerald-950/40 text-emerald-400">

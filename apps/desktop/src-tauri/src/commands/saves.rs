@@ -17,6 +17,14 @@ fn lock_save_operations() -> Result<MutexGuard<'static, ()>, String> {
         .map_err(|_| "Save Manager is unavailable after a failed operation.".into())
 }
 
+async fn run_save_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("Save Manager worker failed: {e}"))?
+}
+
 const ARCHIVE_VERSION: u32 = 1;
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
@@ -42,6 +50,8 @@ pub struct SaveFolderConfig {
     pub folder_path: String,
     pub source: String, // "detected" | "manual"
     pub auto_backup_on_exit: bool,
+    #[serde(default)]
+    pub auto_backup_before_launch: bool,
     pub retention_count: usize,
 }
 
@@ -54,7 +64,7 @@ pub struct SaveBackupRecord {
     pub archive_size_bytes: u64,
     pub file_count: usize,
     pub created_at_epoch_secs: u64,
-    pub reason: String, // "manual" | "auto-exit" | "safety-pre-restore"
+    pub reason: String, // "manual" | "auto-launch" | "auto-exit" | "safety-pre-restore"
     pub sha256: String,
 }
 
@@ -62,6 +72,8 @@ pub struct SaveBackupRecord {
 struct SaveManagerStore {
     configs: Vec<SaveFolderConfig>,
     backups: Vec<SaveBackupRecord>,
+    #[serde(default)]
+    ignored_detected: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -138,13 +150,7 @@ fn load_store_at(path: &Path) -> Result<SaveManagerStore, String> {
 }
 
 fn load_store() -> Result<SaveManagerStore, String> {
-    let mut store = load_store_at(&store_path())?;
-    for detected in detect_known_save_folders() {
-        if !store.configs.iter().any(|c| c.game_id == detected.game_id) {
-            store.configs.push(detected);
-        }
-    }
-    Ok(store)
+    load_store_at(&store_path())
 }
 
 fn save_store(store: &SaveManagerStore) -> Result<(), String> {
@@ -277,8 +283,18 @@ fn collect_files(
                 .to_string_lossy()
                 .replace('\\', "/");
             validate_relative_path(&rel)?;
-            let bytes = fs::read(&path)
+            let file = File::open(&path)
                 .map_err(|e| map_io_error(&format!("Could not read '{}'", path.display()), e))?;
+            let mut bytes = Vec::new();
+            file.take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| map_io_error(&format!("Could not read '{}'", path.display()), e))?;
+            if bytes.len() as u64 != size || bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(format!(
+                    "Save file '{}' changed during backup. Close the game and retry.",
+                    path.display()
+                ));
+            }
             out.push(ArchivedFile {
                 relative_path: rel,
                 sha256: sha256_hex(&bytes),
@@ -407,13 +423,22 @@ fn read_and_validate_archive(
         return Err("Backup archive payload checksum failed. Restore aborted.".into());
     }
     let mut total = 0u64;
+    let mut paths = std::collections::HashSet::new();
     for f in &archive.files {
-        validate_relative_path(&f.relative_path)?;
+        let relative = validate_relative_path(&f.relative_path)?;
+        #[cfg(windows)]
+        let relative = relative.to_string_lossy().to_lowercase();
+        if !paths.insert(relative) {
+            return Err("Backup contains duplicate file paths.".into());
+        }
         let decoded = STANDARD
             .decode(&f.content_base64)
             .map_err(|e| format!("Corrupt file data for '{}': {e}", f.relative_path))?;
         if decoded.len() as u64 > MAX_FILE_BYTES {
             return Err("Backup file exceeds the 128 MiB extraction safety limit.".into());
+        }
+        if decoded.len() as u64 != f.size_bytes {
+            return Err("Backup file size does not match its manifest.".into());
         }
         if sha256_hex(&decoded) != f.sha256 {
             return Err(format!(
@@ -500,35 +525,106 @@ fn apply_retention(store: &mut SaveManagerStore, game_id: &str, max_keep: usize)
     removed_paths
 }
 
-#[cfg(target_os = "windows")]
-fn detect_known_save_folders() -> Vec<SaveFolderConfig> {
-    let mut found = Vec::new();
-    let userprofile = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    let known: Vec<(&str, &str, Option<PathBuf>)> = vec![(
-        "steam-1172470",
-        "Apex Legends (Respawn)",
-        userprofile
-            .as_ref()
-            .map(|p| p.join("Saved Games").join("Respawn").join("Apex")),
-    )];
-    for (id, title, path_opt) in known {
-        if let Some(path) = path_opt.filter(|p| p.is_dir()) {
-            found.push(SaveFolderConfig {
-                game_id: id.into(),
-                game_title: title.into(),
+// Only suggest known locations that actually exist. Never search arbitrary user folders.
+fn known_windows_save_path(title: &str, home: &Path, roaming: &Path) -> Option<PathBuf> {
+    match title.trim().to_ascii_lowercase().as_str() {
+        "apex legends" => Some(home.join("Saved Games/Respawn/Apex")),
+        "cyberpunk 2077" => Some(home.join("Saved Games/CD Projekt Red/Cyberpunk 2077")),
+        "elden ring" => Some(roaming.join("EldenRing")),
+        "stardew valley" => Some(roaming.join("StardewValley/Saves")),
+        "hades" => Some(home.join("Saved Games/Hades")),
+        _ => None,
+    }
+}
+
+fn detected_folder(game: &gcc_core::GameEntry) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let candidate = {
+        let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+        let roaming = PathBuf::from(std::env::var_os("APPDATA")?);
+        known_windows_save_path(&game.title, &home, &roaming)
+    };
+    #[cfg(target_os = "linux")]
+    let candidate = {
+        if game.provider_game_id.provider != gcc_core::ProviderId::Steam {
+            return None;
+        }
+        let app_id = &game.provider_game_id.external_id;
+        if app_id.is_empty() || !app_id.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let install = Path::new(game.install_directory.as_deref()?);
+        let steamapps = install.parent()?.parent()?;
+        let home = steamapps
+            .join("compatdata")
+            .join(app_id)
+            .join("pfx/drive_c/users/steamuser");
+        known_windows_save_path(&game.title, &home, &home.join("AppData/Roaming"))
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let candidate: Option<PathBuf> = None;
+    candidate.filter(|p| p.is_dir())
+}
+
+fn same_existing_folder(left: &Path, right: &Path) -> bool {
+    let (Ok(left), Ok(right)) = (fs::canonicalize(left), fs::canonicalize(right)) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        left.to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
+fn sync_detected_folders(store: &mut SaveManagerStore, games: &[gcc_core::GameEntry]) -> bool {
+    let mut changed = false;
+    for game in games {
+        let Some(path) = detected_folder(game) else {
+            continue;
+        };
+        let id = game.id.to_string();
+        if store.ignored_detected.contains(&id) {
+            continue;
+        }
+        if store.configs.iter().any(|c| c.game_id == id) {
+            continue;
+        }
+        // Older builds used a Steam app ID for the Apex suggestion. Keep its history.
+        if let Some(old) = store.configs.iter_mut().find(|c| {
+            c.source == "detected" && same_existing_folder(Path::new(&c.folder_path), &path)
+        }) {
+            let old_id = std::mem::replace(&mut old.game_id, id.clone());
+            old.game_title = game.title.clone();
+            for backup in &mut store.backups {
+                if backup.game_id == old_id {
+                    backup.game_id = id.clone();
+                }
+            }
+        } else if store
+            .configs
+            .iter()
+            .any(|c| same_existing_folder(Path::new(&c.folder_path), &path))
+        {
+            continue;
+        } else {
+            store.configs.push(SaveFolderConfig {
+                game_id: id,
+                game_title: game.title.clone(),
                 folder_path: path.display().to_string(),
                 source: "detected".into(),
                 auto_backup_on_exit: false,
+                auto_backup_before_launch: false,
                 retention_count: 5,
             });
         }
+        changed = true;
     }
-    found
-}
-
-#[cfg(not(target_os = "windows"))]
-fn detect_known_save_folders() -> Vec<SaveFolderConfig> {
-    Vec::new()
+    changed
 }
 
 fn build_state() -> Result<SaveManagerState, String> {
@@ -540,7 +636,7 @@ fn build_state() -> Result<SaveManagerState, String> {
         backup_root: backup_root().display().to_string(),
         configs: store.configs,
         backups: store.backups,
-        unsupported_note: "Only verified local save directories are auto-detected. Unsupported games must have their save folder added manually. Backups stay local by default.".into(),
+        unsupported_note: "Known local folders are suggested when present. Link other folders manually and enable automatic backups per game. Online progress stays on the game service.".into(),
     })
 }
 
@@ -548,6 +644,15 @@ fn create_backup_internal(
     store: &mut SaveManagerStore,
     config: &SaveFolderConfig,
     reason: &str,
+) -> Result<(SaveBackupRecord, Vec<PathBuf>), String> {
+    create_backup_at_root(store, config, reason, &backup_root())
+}
+
+fn create_backup_at_root(
+    store: &mut SaveManagerStore,
+    config: &SaveFolderConfig,
+    reason: &str,
+    root: &Path,
 ) -> Result<(SaveBackupRecord, Vec<PathBuf>), String> {
     let id = format!("bkp-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
     let ts = now_epoch_secs();
@@ -562,15 +667,32 @@ fn create_backup_internal(
             }
         })
         .collect();
-    let archive_path = backup_root()
-        .join(&safe_game)
-        .join(format!("{ts}-{reason}-{id}.gccsave.gz"));
+    let destination = root.join(&safe_game);
+    fs::create_dir_all(&destination)
+        .map_err(|e| map_io_error("Could not prepare backup directory", e))?;
+    let source = fs::canonicalize(&config.folder_path)
+        .map_err(|e| map_io_error("Could not resolve save folder", e))?;
+    let resolved_destination = fs::canonicalize(&destination)
+        .map_err(|e| map_io_error("Could not resolve backup directory", e))?;
+    if resolved_destination.starts_with(&source) {
+        return Err("The backup directory must be outside the save folder.".into());
+    }
+    let archive_path = destination.join(format!("{ts}-{reason}-{id}.gccsave.gz"));
     let (archive_size_bytes, file_count, sha256) = create_archive_from_folder(
         Path::new(&config.folder_path),
         &archive_path,
         &config.game_id,
         &config.game_title,
     )?;
+    // Never prune a good version in favor of an empty or unreadable automatic backup.
+    if file_count == 0 && reason.starts_with("auto-") {
+        let _ = fs::remove_file(&archive_path);
+        return Err("The save folder is empty. Existing backups were kept.".into());
+    }
+    if let Err(error) = read_and_validate_archive(&archive_path, Some(&sha256)) {
+        let _ = fs::remove_file(&archive_path);
+        return Err(format!("New backup failed verification: {error}"));
+    }
     let record = SaveBackupRecord {
         id,
         game_id: config.game_id.clone(),
@@ -606,16 +728,50 @@ fn persist_then_prune(store: &SaveManagerStore, pruned: Vec<PathBuf>) -> Result<
 }
 
 #[tauri::command]
-pub fn get_save_manager_state() -> Result<SaveManagerState, String> {
+pub async fn get_save_manager_state(app: tauri::AppHandle) -> Result<SaveManagerState, String> {
+    run_save_task(move || get_save_manager_state_inner(app)).await
+}
+
+fn get_save_manager_state_inner(app: tauri::AppHandle) -> Result<SaveManagerState, String> {
+    let _guard = lock_save_operations()?;
+    let games = super::games::database_for_app(&app)?
+        .get_all_games()
+        .map_err(|e| e.to_string())?;
+    let mut store = load_store()?;
+    if sync_detected_folders(&mut store, &games) {
+        save_store(&store)?;
+    }
     build_state()
 }
 
 #[tauri::command]
-pub fn register_save_folder(
+pub async fn register_save_folder(
     game_id: String,
     game_title: String,
     folder_path: String,
     auto_backup_on_exit: bool,
+    auto_backup_before_launch: Option<bool>,
+    retention_count: usize,
+) -> Result<SaveManagerState, String> {
+    run_save_task(move || {
+        register_save_folder_inner(
+            game_id,
+            game_title,
+            folder_path,
+            auto_backup_on_exit,
+            auto_backup_before_launch,
+            retention_count,
+        )
+    })
+    .await
+}
+
+fn register_save_folder_inner(
+    game_id: String,
+    game_title: String,
+    folder_path: String,
+    auto_backup_on_exit: bool,
+    auto_backup_before_launch: Option<bool>,
     retention_count: usize,
 ) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
@@ -641,32 +797,129 @@ pub fn register_save_folder(
         existing.game_title = title.to_owned();
         existing.folder_path = folder.display().to_string();
         existing.auto_backup_on_exit = auto_backup_on_exit;
+        if let Some(enabled) = auto_backup_before_launch {
+            existing.auto_backup_before_launch = enabled;
+        }
         existing.retention_count = retention;
     } else {
         store.configs.push(SaveFolderConfig {
-            game_id: id,
+            game_id: id.clone(),
             game_title: title.to_owned(),
             folder_path: folder.display().to_string(),
             source: "manual".into(),
             auto_backup_on_exit,
+            auto_backup_before_launch: auto_backup_before_launch.unwrap_or(false),
             retention_count: retention,
         });
     }
+    store.ignored_detected.retain(|ignored| ignored != &id);
     save_store(&store)?;
     build_state()
 }
 
 #[tauri::command]
-pub fn remove_save_folder(game_id: String) -> Result<SaveManagerState, String> {
+pub async fn remove_save_folder(game_id: String) -> Result<SaveManagerState, String> {
+    run_save_task(move || remove_save_folder_inner(game_id)).await
+}
+
+fn remove_save_folder_inner(game_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
     let mut store = load_store()?;
+    if store
+        .configs
+        .iter()
+        .any(|c| c.game_id == game_id && c.source == "detected")
+    {
+        store.ignored_detected.push(game_id.clone());
+    }
     store.configs.retain(|c| c.game_id != game_id);
     save_store(&store)?;
     build_state()
 }
 
 #[tauri::command]
-pub fn create_save_backup(game_id: String) -> Result<SaveManagerState, String> {
+pub async fn set_save_protection(
+    game_id: String,
+    before_launch: bool,
+    after_exit: bool,
+    retention_count: usize,
+) -> Result<SaveManagerState, String> {
+    run_save_task(move || {
+        set_save_protection_inner(game_id, before_launch, after_exit, retention_count)
+    })
+    .await
+}
+
+fn set_save_protection_inner(
+    game_id: String,
+    before_launch: bool,
+    after_exit: bool,
+    retention_count: usize,
+) -> Result<SaveManagerState, String> {
+    let _guard = lock_save_operations()?;
+    let mut store = load_store()?;
+    let config = store
+        .configs
+        .iter_mut()
+        .find(|c| c.game_id == game_id)
+        .ok_or_else(|| "Save folder configuration not found.".to_owned())?;
+    config.auto_backup_before_launch = before_launch;
+    config.auto_backup_on_exit = after_exit;
+    config.retention_count = retention_count.clamp(1, 50);
+    save_store(&store)?;
+    build_state()
+}
+
+#[tauri::command]
+pub async fn link_save_folder(
+    app: tauri::AppHandle,
+    old_id: String,
+    game_id: gcc_core::GameId,
+) -> Result<SaveManagerState, String> {
+    run_save_task(move || link_save_folder_inner(app, old_id, game_id)).await
+}
+
+fn link_save_folder_inner(
+    app: tauri::AppHandle,
+    old_id: String,
+    game_id: gcc_core::GameId,
+) -> Result<SaveManagerState, String> {
+    let games = super::games::database_for_app(&app)?
+        .get_all_games()
+        .map_err(|e| e.to_string())?;
+    let game = games
+        .iter()
+        .find(|g| g.id == game_id)
+        .ok_or("Library game not found.")?;
+    let _guard = lock_save_operations()?;
+    let mut store = load_store()?;
+    let id = game_id.to_string();
+    if store.configs.iter().any(|c| c.game_id == id) {
+        return Err("That game already has a save folder registered.".into());
+    }
+    let config = store
+        .configs
+        .iter_mut()
+        .find(|c| c.game_id == old_id && c.source == "manual" && c.game_id.starts_with("manual-"))
+        .ok_or("Only unlinked manual save folders can be linked.")?;
+    config.game_id = id.clone();
+    config.game_title = game.title.clone();
+    for backup in &mut store.backups {
+        if backup.game_id == old_id {
+            backup.game_id = id.clone();
+            backup.game_title = game.title.clone();
+        }
+    }
+    save_store(&store)?;
+    build_state()
+}
+
+#[tauri::command]
+pub async fn create_save_backup(game_id: String) -> Result<SaveManagerState, String> {
+    run_save_task(move || create_save_backup_inner(game_id)).await
+}
+
+fn create_save_backup_inner(game_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
     let mut store = load_store()?;
     let config = store
@@ -683,23 +936,52 @@ pub fn create_save_backup(game_id: String) -> Result<SaveManagerState, String> {
 /// Hook for verified game exit — creates an automatic backup if opted in.
 #[tauri::command]
 pub fn auto_backup_on_game_exit(game_id: String) -> Result<Option<SaveBackupRecord>, String> {
+    automatic_backup(&game_id, false)
+}
+
+pub(super) fn automatic_backup(
+    game_id: &str,
+    before_launch: bool,
+) -> Result<Option<SaveBackupRecord>, String> {
     let _guard = lock_save_operations()?;
     let mut store = load_store()?;
     let Some(config) = store
         .configs
         .iter()
-        .find(|c| c.game_id == game_id && c.auto_backup_on_exit)
+        .find(|c| {
+            c.game_id == game_id
+                && if before_launch {
+                    c.auto_backup_before_launch
+                } else {
+                    c.auto_backup_on_exit
+                }
+        })
         .cloned()
     else {
         return Ok(None);
     };
-    let (record, pruned) = create_backup_internal(&mut store, &config, "auto-exit")?;
+    let reason = if before_launch {
+        "auto-launch"
+    } else {
+        "auto-exit"
+    };
+    let (record, pruned) = create_backup_internal(&mut store, &config, reason)?;
     persist_then_prune(&store, pruned)?;
     Ok(Some(record))
 }
 
 #[tauri::command]
-pub fn restore_save_backup(backup_id: String) -> Result<SaveManagerState, String> {
+pub async fn restore_save_backup(
+    app: tauri::AppHandle,
+    backup_id: String,
+) -> Result<SaveManagerState, String> {
+    run_save_task(move || restore_save_backup_inner(app, backup_id)).await
+}
+
+fn restore_save_backup_inner(
+    app: tauri::AppHandle,
+    backup_id: String,
+) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
     let mut store = load_store()?;
     let backup = store
@@ -716,6 +998,18 @@ pub fn restore_save_backup(backup_id: String) -> Result<SaveManagerState, String
         .ok_or_else(|| {
             "Original save folder is no longer registered. Re-add it first.".to_owned()
         })?;
+
+    if let Ok(game_id) = config.game_id.parse::<gcc_core::GameId>() {
+        let sessions = super::games::database_for_app(&app)?
+            .get_sessions(Some(&game_id))
+            .map_err(|e| e.to_string())?;
+        if sessions
+            .iter()
+            .any(|s| s.status == gcc_core::GameSessionStatus::Running)
+        {
+            return Err("Close the game before restoring its saves.".into());
+        }
+    }
 
     // Validate archive BEFORE touching the current save folder.
     let _ = read_and_validate_archive(Path::new(&backup.archive_path), Some(&backup.sha256))?;
@@ -738,7 +1032,11 @@ pub fn restore_save_backup(backup_id: String) -> Result<SaveManagerState, String
 }
 
 #[tauri::command]
-pub fn delete_save_backup(backup_id: String) -> Result<SaveManagerState, String> {
+pub async fn delete_save_backup(backup_id: String) -> Result<SaveManagerState, String> {
+    run_save_task(move || delete_save_backup_inner(backup_id)).await
+}
+
+fn delete_save_backup_inner(backup_id: String) -> Result<SaveManagerState, String> {
     let _guard = lock_save_operations()?;
     let mut store = load_store()?;
     if let Some(pos) = store.backups.iter().position(|b| b.id == backup_id) {
@@ -757,6 +1055,93 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gcc-save-{label}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn remove_test_dir(dir: &Path) {
+        let root = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let target = fs::canonicalize(dir).unwrap();
+        assert!(target.parent() == Some(root.as_path()));
+        assert!(target
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("gcc-save-"));
+        fs::remove_dir_all(target).unwrap();
+    }
+
+    #[test]
+    fn known_save_locations_are_explicit_and_unknown_games_are_not_guessed() {
+        let home = Path::new("home");
+        let roaming = Path::new("roaming");
+        assert_eq!(
+            known_windows_save_path(" Apex Legends ", home, roaming),
+            Some(home.join("Saved Games/Respawn/Apex"))
+        );
+        assert_eq!(
+            known_windows_save_path("Elden Ring", home, roaming),
+            Some(roaming.join("EldenRing"))
+        );
+        assert!(known_windows_save_path("Apex Legends Test", home, roaming).is_none());
+    }
+
+    #[test]
+    fn existing_folder_comparison_resolves_path_aliases() {
+        let root = temp_dir("folder-alias");
+        let folder = root.join("saves");
+        fs::create_dir_all(&folder).unwrap();
+        assert!(same_existing_folder(&folder, &root.join(".").join("saves")));
+        assert!(!same_existing_folder(&folder, &root.join("missing")));
+        remove_test_dir(&root);
+    }
+
+    #[test]
+    fn older_configs_default_to_no_prelaunch_backup() {
+        let config: SaveFolderConfig = serde_json::from_str(r#"{"game_id":"g1","game_title":"Test","folder_path":"saves","source":"manual","auto_backup_on_exit":true,"retention_count":5}"#).unwrap();
+        assert!(config.auto_backup_on_exit);
+        assert!(!config.auto_backup_before_launch);
+        let store: SaveManagerStore =
+            serde_json::from_str(r#"{"configs":[],"backups":[]}"#).unwrap();
+        assert!(store.ignored_detected.is_empty());
+    }
+
+    #[test]
+    fn automatic_archives_are_verified_and_empty_saves_do_not_prune() {
+        let root = temp_dir("automatic");
+        let saves = root.join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot.dat"), b"level=42").unwrap();
+        let config = SaveFolderConfig {
+            game_id: "g1".into(),
+            game_title: "Test".into(),
+            folder_path: saves.display().to_string(),
+            source: "manual".into(),
+            auto_backup_on_exit: true,
+            auto_backup_before_launch: true,
+            retention_count: 1,
+        };
+        let mut store = SaveManagerStore::default();
+        let (record, _) =
+            create_backup_at_root(&mut store, &config, "auto-launch", &root.join("backups"))
+                .unwrap();
+        assert_eq!(record.reason, "auto-launch");
+        assert!(
+            read_and_validate_archive(Path::new(&record.archive_path), Some(&record.sha256))
+                .is_ok()
+        );
+        fs::remove_file(saves.join("slot.dat")).unwrap();
+        assert!(
+            create_backup_at_root(&mut store, &config, "auto-exit", &root.join("backups"))
+                .unwrap_err()
+                .contains("empty")
+        );
+        assert_eq!(store.backups.len(), 1);
+        assert!(Path::new(&record.archive_path).is_file());
+        assert!(
+            create_backup_at_root(&mut store, &config, "auto-launch", &saves.join("backups"))
+                .unwrap_err()
+                .contains("outside")
+        );
+        remove_test_dir(&root);
     }
 
     #[test]
@@ -875,6 +1260,7 @@ mod tests {
                 make_rec("mid", 3, "manual"),
                 make_rec("new", 4, "auto-exit"),
             ],
+            ..Default::default()
         };
         let pruned = apply_retention(&mut store, "g1", 2);
         assert_eq!(pruned, vec![root.join("old.gz")]);

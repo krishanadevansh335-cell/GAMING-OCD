@@ -5,12 +5,14 @@ import { useVoiceControllerContext } from '../../features/voice/VoiceProvider';
 import { VoiceStudio } from './VoiceStudio';
 
 import { MusicPanel } from './MusicPanel';
+import { AudioMixer } from './AudioMixer';
+import { AudioProcessingPanel } from './AudioProcessingPanel';
 import './AudioPage.css';
 
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 
 export const AudioPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConnectAccount }) => {
-  const [section, setSection] = useState<'voice' | 'music'>('voice');
+  const [section, setSection] = useState<'voice' | 'music' | 'mixer' | 'processing'>('voice');
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const { voice } = useVoiceControllerContext();
   const { input, output } = voice.audioDevices;
@@ -192,6 +194,14 @@ export const AudioPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConne
           >
             <Disc3 size={14} /> Music Player
           </button>
+          <button type="button" onClick={() => setSection('mixer')}
+            className={`gcc-btn ${section === 'mixer' ? 'gcc-btn-primary' : ''}`}>
+            <AudioLines size={14} /> System Mixer
+          </button>
+          <button type="button" onClick={() => setSection('processing')}
+            className={`gcc-btn ${section === 'processing' ? 'gcc-btn-primary' : ''}`}>
+            <AudioLines size={14} /> Processing
+          </button>
           <div className={'gcc-audio-connection' + (voice.status === 'connected' ? ' is-connected' : '')} role="status">
             <Circle size={9} fill="currentColor" />
             <span>{voice.status === 'connected' ? 'Room connected' : voice.status === 'connecting' ? 'Connecting…' : 'Not in a room'}</span>
@@ -199,7 +209,7 @@ export const AudioPage: React.FC<{ onConnectAccount?: () => void }> = ({ onConne
         </div>
       </header>
 
-      {section === 'music' ? (
+      {section === 'processing' ? <AudioProcessingPanel /> : section === 'mixer' ? <AudioMixer /> : section === 'music' ? (
         <MusicPanel />
       ) : (
         <>

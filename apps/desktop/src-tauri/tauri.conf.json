@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost http://127.0.0.1:* https: data: blob:; font-src 'self' data:; media-src 'self' http://127.0.0.1:* blob:; worker-src 'self' blob:; connect-src 'self' https://*.livekit.cloud wss://*.livekit.cloud ipc: http://ipc.localhost http://127.0.0.1:47831 ws://127.0.0.1:47831 ws://localhost:5173; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost http://127.0.0.1:* https: data: blob:; font-src 'self' data:; media-src 'self' http://127.0.0.1:* http://onyx-replay.localhost https://onyx-replay.localhost onyx-replay: blob:; worker-src 'self' blob:; connect-src 'self' https://*.livekit.cloud wss://*.livekit.cloud ipc: http://ipc.localhost http://127.0.0.1:47831 ws://127.0.0.1:47831 ws://localhost:5173; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {
@@ -40,14 +40,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": false
   },
   "plugins": {
     "updater": {
       "endpoints": [
         "https://github.com/krishanadevansh335-cell/GAMING-OCD-Releases/releases/latest/download/latest.json"
       ],
-      "pubkey": "PUBLIC_UPDATER_KEY_PLACEHOLDER"
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "allowDowngrades": false
     }
   }
 }

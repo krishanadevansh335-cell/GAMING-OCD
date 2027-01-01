@@ -1578,6 +1578,7 @@ dependencies = [
  "gcc-routing",
  "gcc-telemetry",
  "keyring",
+ "minisign-verify",
  "platform-linux",
  "platform-windows",
  "qrcode",
@@ -1685,12 +1686,15 @@ dependencies = [
 name = "gcc-library"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "gcc-core",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1698,6 +1702,7 @@ name = "gcc-routing"
 version = "0.1.0"
 dependencies = [
  "gcc-core",
+ "platform-linux",
  "serde",
  "serde_json",
 ]
@@ -3290,6 +3295,14 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "onyx-updater-verifier"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "minisign-verify",
+]
 
 [[package]]
 name = "open"

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ONYX Deck</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#201018;color:#fff0f2;font:16px system-ui,sans-serif;padding:20px}
+h1{font-size:30px;margin:0 0 8px}p{color:#c9aab3}#keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:24px}
+button{min-height:88px;padding:10px;border:1px solid #74404d;border-radius:16px;background:#38202a;color:inherit;font:inherit;overflow-wrap:anywhere}
+button:active{background:#753040}button:disabled{opacity:.4}#status{min-height:24px}
+</style></head><body>
+<h1>ONYX Deck</h1><p>Remote control</p><div id="keys"></div><p id="status" role="status">Connecting…</p>
+<script>
+const statusLine=document.getElementById('status'), grid=document.getElementById('keys');
+async function load(){
+  const response=await fetch('/keys',{cache:'no-store'});
+  if(!response.ok) throw Error('Pairing expired. Generate a new QR code on the PC.');
+  const {labels}=await response.json();
+  const signature=JSON.stringify(labels);
+  if(grid.dataset.signature===signature)return;
+  grid.dataset.signature=signature;grid.replaceChildren();
+  labels.forEach((label,index)=>{
+    const button=document.createElement('button');button.textContent=label||'Empty';button.disabled=!label;
+    button.onclick=async()=>{try{
+      const r=await fetch('/press',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({index})});
+      if(!r.ok)throw Error('Control unavailable. Check the PC.');statusLine.textContent='Action sent.';
+    }catch(e){statusLine.textContent=e.message;}};
+    grid.append(button);
+  });
+}
+async function start(){try{
+  const code=new URLSearchParams(location.hash.slice(1)).get('pair');
+  if(code){
+    history.replaceState(null,'',location.pathname);
+    const r=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+    if(!r.ok)throw Error('Pairing code expired or already used.');
+  }
+  await load();statusLine.textContent='Connected';
+  setInterval(()=>load().catch(e=>statusLine.textContent=e.message),5000);
+}catch(e){statusLine.textContent=e.message;}}
+start();
+</script></body></html>

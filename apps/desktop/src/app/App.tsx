@@ -1,5 +1,6 @@
 import { VoiceProvider } from '../features/voice/VoiceProvider';
-import React, { useEffect, useState } from 'react';
+import { ActivitySync } from '../features/social/ActivitySync';
+import React, { useEffect, useRef, useState } from 'react';
 import { Shell } from '../components/layout/Shell';
 import { useGameStore } from '../stores/useGameStore';
 import { HomePage } from '../pages/Home/HomePage';
@@ -7,6 +8,12 @@ import { LibraryPage } from '../pages/Library/LibraryPage';
 import { PerformancePage } from '../pages/Performance/PerformancePage';
 import { AudioPage } from '../pages/Audio/AudioPage';
 import { StreamingPage } from '../pages/Streaming/StreamingPage';
+import { DeckPage } from '../pages/Deck/DeckPage';
+import { ReplayPage } from '../pages/Replay/ReplayPage';
+import { DisplayPage } from '../pages/Display/DisplayPage';
+import { DevicesPage } from '../pages/Devices/DevicesPage';
+import { LightingPage } from '../pages/Lighting/LightingPage';
+import { useReplayStore } from '../stores/useReplayStore';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -31,9 +38,31 @@ import { usePreferencesStore } from '../store/usePreferencesStore';
 
 const AppContent: React.FC = () => {
   const consoleMode = useConsoleMode();
+  useEffect(() => () => { useReplayStore.getState().stop(); }, []);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listen('onyx-replay-save', () => {
+      if (useReplayStore.getState().active) void useReplayStore.getState().save(30);
+    }).then(fn => { if (disposed) fn(); else stop = fn; }).catch(() => {});
+    return () => { disposed = true; stop?.(); };
+  }, []);
   const autoCheckUpdates = usePreferencesStore(s => s.autoCheckUpdates);
   const checkForUpdate = useUpdaterStore(s => s.checkForUpdate);
-  useEffect(() => { if (autoCheckUpdates) void checkForUpdate(); }, [autoCheckUpdates, checkForUpdate]);
+  const recoverInterruptedUpdate = useUpdaterStore(s => s.recoverInterruptedUpdate);
+  const updateRecovery = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const check = () => void checkForUpdate(true);
+    updateRecovery.current ??= recoverInterruptedUpdate();
+    void updateRecovery.current.then(() => { if (active && autoCheckUpdates) check(); });
+    if (!autoCheckUpdates) return () => { active = false; };
+    const timer = window.setInterval(check, 60 * 60 * 1000);
+    window.addEventListener('focus', check);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', check); };
+  }, [autoCheckUpdates, checkForUpdate, recoverInterruptedUpdate]);
   const [accountGateOpen, setAccountGateOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
   const { activeTab, loadGames } = useGameStore();
@@ -54,7 +83,20 @@ const AppContent: React.FC = () => {
   const hasGames = games.length > 0;
   useEffect(() => {
     if (!isTauri() || !hasGames) return;
-    void ensureAutomaticMetadata().then(() => loadGames()).catch(() => {});
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const scheduleRetry = () => {
+      if (!cancelled) retry = setTimeout(run, 5 * 60 * 1000);
+    };
+    function run() {
+      void ensureAutomaticMetadata().then(result => {
+        if (cancelled) return;
+        if (result.updated || result.artwork_updated) void loadGames();
+        if (result.error) scheduleRetry();
+      }).catch(scheduleRetry);
+    }
+    run();
+    return () => { cancelled = true; clearTimeout(retry); };
   }, [hasGames, loadGames]);
 
   useEffect(() => {
@@ -122,6 +164,16 @@ const AppContent: React.FC = () => {
         return <AudioPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'streaming':
         return <StreamingPage />;
+      case 'deck':
+        return <DeckPage />;
+      case 'replay':
+        return <ReplayPage />;
+      case 'display':
+        return <DisplayPage />;
+      case 'devices':
+        return <DevicesPage />;
+      case 'lighting':
+        return <LightingPage />;
       case 'settings':
         return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'communication':
@@ -132,6 +184,7 @@ const AppContent: React.FC = () => {
   };
 
   return <>
+    <ActivitySync />
     <UpdatePrompt />
     <MusicPlayback />
     <HudVoiceBridge />

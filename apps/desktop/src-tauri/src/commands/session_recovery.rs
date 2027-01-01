@@ -9,6 +9,15 @@ enum Identity {
     Unknown,
 }
 
+/// A PID can be reused while a store-launched game is being monitored.
+pub(super) fn matches_recorded_process(pid: u32, expected: &str) -> Option<bool> {
+    match identity(pid) {
+        Identity::Alive(actual) => Some(actual == expected),
+        Identity::Gone => Some(false),
+        Identity::Unknown => None,
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn identity(pid: u32) -> Identity {
     use windows_sys::Win32::{
@@ -246,9 +255,23 @@ mod tests {
             .spawn()
             .unwrap();
         let state = identity(child.id());
+        let expected = match &state {
+            Identity::Alive(value) => Some(value.clone()),
+            _ => None,
+        };
+        if let Some(expected) = &expected {
+            assert_eq!(matches_recorded_process(child.id(), expected), Some(true));
+            assert_eq!(
+                matches_recorded_process(child.id(), "different-process"),
+                Some(false)
+            );
+        }
         let _ = child.kill();
         let _ = child.wait();
         assert!(matches!(state, Identity::Alive(_)));
         assert_eq!(identity(child.id()), Identity::Gone);
+        if let Some(expected) = expected {
+            assert_eq!(matches_recorded_process(child.id(), &expected), Some(false));
+        }
     }
 }

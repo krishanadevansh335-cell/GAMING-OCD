@@ -219,9 +219,15 @@ impl CommunicationClient {
 }
 
 fn request_error(url: &str, error: reqwest::Error) -> String {
-    if error.is_connect() {
+    if error.is_connect() || error.is_timeout() {
+        let local = reqwest::Url::parse(url).ok().is_some_and(|url| {
+            matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        });
+        if local {
+            return "The account service is offline. For local development, run pnpm communication:dev, then try again.".into();
+        }
         format!(
-            "Communication service is unavailable at {url}. Start PostgreSQL and the communication server, then try again."
+            "The account service is unavailable. Check your connection and try again."
         )
     } else {
         format!("Communication service request failed: {error}")
@@ -292,6 +298,6 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert!(error.contains("Start PostgreSQL and the communication server"));
+        assert!(error.contains("pnpm communication:dev"));
     }
 }

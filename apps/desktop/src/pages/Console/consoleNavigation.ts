@@ -19,10 +19,10 @@ export function directionalTarget(origin: NavRect, candidates: NavRect[], direct
   return best;
 }
 
-export function padDirection(buttons: boolean[], x: number, y: number): Direction | undefined {
-  if (buttons[14] || x < -.6) return 'left';
-  if (buttons[15] || x > .6) return 'right';
-  if (buttons[12] || y < -.6) return 'up';
-  if (buttons[13] || y > .6) return 'down';
+export function padDirection(buttons: boolean[], x: number, y: number, deadzone = .6): Direction | undefined {
+  if (buttons[14] || x < -deadzone) return 'left';
+  if (buttons[15] || x > deadzone) return 'right';
+  if (buttons[12] || y < -deadzone) return 'up';
+  if (buttons[13] || y > deadzone) return 'down';
   return undefined;
 }

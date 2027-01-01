@@ -1,10 +1,11 @@
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import {
   check,
   type DownloadEvent,
   type Update,
 } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { getVersion } from '@tauri-apps/api/app';
 import { create } from 'zustand';
 
 export type UpdateStatus =
@@ -14,6 +15,7 @@ export type UpdateStatus =
   | 'up-to-date'
   | 'downloading'
   | 'installing'
+  | 'restart-required'
   | 'error'
   | 'unsupported';
 
@@ -24,9 +26,29 @@ interface UpdaterState {
   downloadedBytes: number;
   contentLength: number | null;
   promptDismissed: boolean;
-  checkForUpdate: () => Promise<void>;
+  lastAttemptAt: number;
+  recoveryMessage: string | null;
+  recoverInterruptedUpdate: () => Promise<void>;
+  dismissRecovery: () => void;
+  checkForUpdate: (automatic?: boolean) => Promise<void>;
   installUpdate: () => Promise<void>;
+  restartApp: () => Promise<void>;
   remindMeLater: () => void;
+}
+
+const UPDATE_JOURNAL = 'onyx-update-attempt-v1';
+type UpdateAttempt = { from: string; to: string };
+function readAttempt(): UpdateAttempt | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(UPDATE_JOURNAL) ?? 'null') as UpdateAttempt | null;
+    return value && typeof value.from === 'string' && typeof value.to === 'string' ? value : null;
+  } catch { return null; }
+}
+function writeAttempt(attempt: UpdateAttempt | null) {
+  try {
+    if (attempt) localStorage.setItem(UPDATE_JOURNAL, JSON.stringify(attempt));
+    else localStorage.removeItem(UPDATE_JOURNAL);
+  } catch { /* Storage can be unavailable in restricted webviews. */ }
 }
 
 function getErrorMessage(error: unknown): string {
@@ -62,9 +84,27 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   downloadedBytes: 0,
   contentLength: null,
   promptDismissed: false,
+  lastAttemptAt: 0,
+  recoveryMessage: null,
 
-  checkForUpdate: async () => {
-    if (get().status === 'checking') return;
+  recoverInterruptedUpdate: async () => {
+    const attempt = readAttempt();
+    if (!attempt || !isTauri()) return;
+    try {
+      const version = await getVersion();
+      if (version === attempt.from && version !== attempt.to) {
+        set({ status: 'error', lastAttemptAt: Date.now(), recoveryMessage: `The update to ${attempt.to} did not finish. Your current version is still installed. Check for updates to retry.` });
+      }
+      writeAttempt(null);
+    } catch { /* Keep the journal so the next startup can retry recovery. */ }
+  },
+  dismissRecovery: () => set({ recoveryMessage: null }),
+
+  checkForUpdate: async (automatic = false) => {
+    const current = get();
+    if (['checking', 'downloading', 'installing', 'restart-required', 'available'].includes(current.status) &&
+      (automatic || current.status !== 'available')) return;
+    if (automatic && Date.now() - current.lastAttemptAt < 6 * 60 * 60 * 1000) return;
     if (!isTauri()) {
       set({
         status: 'unsupported',
@@ -73,8 +113,13 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       return;
     }
 
-    set({ status: 'checking', error: null, promptDismissed: false });
+    set({ status: 'checking', error: null, recoveryMessage: null, promptDismissed: false, lastAttemptAt: Date.now(), pendingUpdate: null });
     try {
+      if (current.pendingUpdate) await current.pendingUpdate.close().catch(() => {});
+      if (!await invoke<boolean>('updater_is_configured')) {
+        set({ status: 'unsupported', error: 'Signed updates are not configured in this build.' });
+        return;
+      }
       const update = await check();
       if (!update) {
         set({ status: 'up-to-date', pendingUpdate: null });
@@ -92,11 +137,22 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
     set({ status: 'downloading', error: null, downloadedBytes: 0, contentLength: null });
     try {
+      writeAttempt({ from: update.currentVersion, to: update.version });
       await update.downloadAndInstall(onDownloadEvent);
-      set({ status: 'installing' });
+      set({ status: 'restart-required', pendingUpdate: null });
+      await update.close().catch(() => {});
+      await get().restartApp();
+    } catch (error) {
+      writeAttempt(null);
+      set({ status: 'error', error: getErrorMessage(error) });
+    }
+  },
+
+  restartApp: async () => {
+    try {
       await relaunch();
     } catch (error) {
-      set({ status: 'error', error: getErrorMessage(error) });
+      set({ status: 'restart-required', error: `Update installed. Restart the launcher manually or retry: ${getErrorMessage(error)}` });
     }
   },
 

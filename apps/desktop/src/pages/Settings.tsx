@@ -100,6 +100,7 @@ export function SettingsPage() {
     contentLength,
     checkForUpdate,
     installUpdate,
+    restartApp,
   } = useUpdaterStore();
   const [appVersion, setAppVersion] = useState('0.0.01');
   const isDesktopApp = isTauri();
@@ -443,7 +444,7 @@ export function SettingsPage() {
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                   <span className="text-[#9AA59E]">Update source</span>
-                   <span className="text-right text-[#E7B45A]">Public feed setup required</span>
+                  <span className="text-right text-[#E7B45A]">{updateStatus === 'unsupported' ? 'Unavailable in this build' : 'ONYX signed release feed'}</span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                   <span className="text-[#9AA59E]">Package verification</span>
@@ -454,7 +455,7 @@ export function SettingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#242D28] bg-[#121715] px-4 py-3.5">
                 <div>
                   <div className="text-sm font-medium text-[#EEF2EF]">Check automatically</div>
-                  <div className="mt-0.5 text-xs text-[#9AA59E]">Look for a new release when GCC starts.</div>
+                  <div className="mt-0.5 text-xs text-[#9AA59E]">Check at startup and periodically while the launcher is open.</div>
                 </div>
                 <button
                   type="button"
@@ -483,15 +484,16 @@ export function SettingsPage() {
                     Install {pendingUpdate.version} and restart
                   </Button>
                 )}
+                {updateStatus === 'restart-required' && <Button variant="forest" size="sm" onClick={() => void restartApp()}>Restart launcher</Button>}
               </div>
 
               {updateStatus === 'unsupported' && (
-                <p className="text-xs text-[#9AA59E]">Update checks run in the installed Windows desktop app, not in the browser preview.</p>
+                <p className="text-xs text-[#9AA59E]">{updateError ?? 'Update checks run in the installed desktop app.'}</p>
               )}
               {updateStatus === 'up-to-date' && (
                 <p role="status" className="flex items-center gap-2 text-xs text-[#25C47A]"><CheckCircle2 size={15} /> GCC is up to date.</p>
               )}
-              {updateStatus === 'error' && updateError && (
+              {(updateStatus === 'error' || updateStatus === 'restart-required') && updateError && (
                 <p role="alert" className="flex items-start gap-2 rounded-lg border border-[#DC2638]/30 bg-[#941C2C]/10 p-3 text-xs text-[#F0A0A8]"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{updateError}</p>
               )}
               {updateStatus === 'downloading' && (

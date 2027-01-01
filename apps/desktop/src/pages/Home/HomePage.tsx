@@ -8,7 +8,7 @@ import { useMusicStore } from '../../stores/useMusicStore';
 import { useCommunicationStore } from '../../stores/useCommunicationStore';
 import { communicationService } from '../../services/communicationService';
 import { describeLaunchOutcome } from '../../services/libraryModel.mjs';
-import { cachedArtwork, gameCoverUrl } from '../../services/artwork';
+import { cachedArtwork, gameCoverUrl, isArtworkReference } from '../../services/artwork';
 import { Artwork } from '../../components/Artwork';
 import type { Game, GameSession } from '../../types/game';
 import { Skeleton } from '../../components/Skeleton';
@@ -47,7 +47,7 @@ type HomeNotifications = { items: { payload: Record<string, unknown> }[] };
 function gameHeroUrl(game: Game | undefined) {
   if (!game) return undefined;
   const artwork = game.metadata?.background_art || game.banner_image;
-  if (artwork?.startsWith('https://')) return artwork;
+  if (isArtworkReference(artwork)) return artwork;
   const id = game.provider_game_id.external_id;
   if (game.platform === 'Steam' && /^\d{1,10}$/.test(id)) {
     return `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`;

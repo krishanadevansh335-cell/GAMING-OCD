@@ -7,7 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod metadata;
+mod itch;
+pub use itch::ItchScanner;
 mod stores;
+mod windows_stores;
+pub use windows_stores::{AmazonScanner, BattleNetScanner, EaScanner, RiotScanner, UbisoftScanner, XboxScanner};
 pub use stores::{EpicScanner, HeroicScanner};
 
 pub trait GameProvider: Send + Sync {
@@ -532,20 +536,36 @@ impl GameProvider for ManualProvider {
 }
 
 pub fn scan_installed_games() -> LibraryScanResult {
-    let providers: [&dyn GameProvider; 4] =
-        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    scan_installed_games_with_itch_roots(vec![])
+}
+
+pub fn scan_installed_games_with_itch_roots(roots: Vec<PathBuf>) -> LibraryScanResult {
+    let mut providers = installed_providers();
+    let itch = ItchScanner { roots };
+    #[cfg(windows)]
+    providers.push(&itch);
+    #[cfg(not(windows))]
+    let _ = &itch;
     scan_providers(&providers, false)
 }
 
 pub fn scan_all_games() -> LibraryScanResult {
-    let providers: [&dyn GameProvider; 4] =
-        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    let mut providers = installed_providers();
+    let itch = ItchScanner::default();
+    #[cfg(windows)]
+    providers.push(&itch);
+    #[cfg(not(windows))]
+    let _ = &itch;
     scan_providers(&providers, true)
 }
 
 pub fn provider_capabilities() -> Vec<ProviderReport> {
-    let providers: [&dyn GameProvider; 4] =
-        [&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    let mut providers = installed_providers();
+    let itch = ItchScanner::default();
+    #[cfg(windows)]
+    providers.push(&itch);
+    #[cfg(not(windows))]
+    let _ = &itch;
     providers
         .iter()
         .map(|provider| ProviderReport {
@@ -553,6 +573,14 @@ pub fn provider_capabilities() -> Vec<ProviderReport> {
             capabilities: provider.capabilities(),
         })
         .collect()
+}
+
+fn installed_providers() -> Vec<&'static dyn GameProvider> {
+    let mut providers: Vec<&dyn GameProvider> =
+        vec![&SteamScanner, &EpicScanner, &HeroicScanner, &ManualProvider];
+    #[cfg(windows)]
+    providers.extend([&UbisoftScanner as &dyn GameProvider, &BattleNetScanner, &EaScanner, &RiotScanner, &XboxScanner, &AmazonScanner]);
+    providers
 }
 
 fn scan_providers(providers: &[&dyn GameProvider], include_owned: bool) -> LibraryScanResult {

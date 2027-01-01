@@ -12,6 +12,7 @@ import { applyListenerAudioLevel, defaultListenerAudio, listenerAudioKey, type L
 import { onlineVoice, requestOnlineVoice } from '../../services/onlineVoice';
 import { VoiceGate, type SensitivityMode } from './voiceSensitivity';
 import { useRoomCamera } from './useRoomCamera';
+import { useMicrophoneProcessing } from './useMicrophoneProcessing';
 
 let nextTalkWatch = 0;
 const screenPreview = new VideoPreset(640, 360, 650_000, 30, 'medium');
@@ -964,5 +965,6 @@ export function useVoiceRoom() {
   }, [sensitivity.mode, sensitivity.db, talkSettings.mode, status, muted, deafened]);
 
   const camera = useRoomCamera(roomRef, status);
+  useMicrophoneProcessing(roomRef, status, setAudioDeviceNotice);
   return { camera, sensitivity, changeSensitivity, gateMeter, status, members, muted, deafened, error, playbackBlocked, screenShares, sharePerformance, focusedShareId, join, leave, toggleMute, toggleDeafen, toggleScreenShare, focusScreenShare, enableAudioPlayback, soundStatus, windowShareStarting, windowPickerOpen, setWindowPickerOpen, shareWindow, noiseSuppression, setNoiseSuppression, noiseSuppressionSupported, noiseSuppressionPending, noiseSuppressionError, getActiveMicrophone, audioDevices, audioDeviceNotice, changeAudioDevice, reconcileAudioDevices, outputSelectionSupported, talkSettings, changeTalkSettings, talkHeld, setTalkSetup, listenerAudio, changeListenerAudio, fullHdCapture, setFullHdCapture, screenContentHint, setScreenContentHint };
 }

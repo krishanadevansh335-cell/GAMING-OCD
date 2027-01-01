@@ -10,17 +10,20 @@ import { PanelState } from '../../components/PanelState';
 import { GameCardSkeleton } from '../../components/Skeleton';
 import type { LibrarySort } from '../../services/libraryModel.mjs';
 import { CollectionManager } from './CollectionManager';
+import { DuplicateManager } from './DuplicateManager';
+import { GameHealthPanel } from './GameHealthPanel';
 import { Artwork } from '../../components/Artwork';
-import { gameCoverUrl, rememberCustomCover } from '../../services/artwork';
+import { forgetCustomCover, gameCoverUrl, rememberCustomCover } from '../../services/artwork';
 import { ensureAutomaticMetadata, refreshMetadata } from '../../services/metadataRefresh';
 import { displayFontForGame } from '../../services/adaptiveTypography';
 import { useAppearanceStore } from '../../stores/useAppearanceStore';
 import { CompatibilityPage } from '../Compatibility/CompatibilityPage';
+import { useDialogs } from '../../components/dialogs/DialogProvider';
 import { BlurFade, BorderBeam, ShimmerButton, SpotlightCard } from '../../components/motion';
 import './LibraryPage.css';
 
-const platforms: Platform[] = ['Steam', 'Epic', 'Gog', 'Heroic', 'Manual'];
-const platformLabel = (platform: Platform) => platform === 'Gog' ? 'GOG' : platform;
+const platforms: Platform[] = ['Steam', 'Epic', 'Gog', 'Heroic', 'Ubisoft', 'BattleNet', 'Ea', 'Riot', 'Xbox', 'Amazon', 'Itch', 'Manual'];
+const platformLabel = (platform: Platform) => platform === 'Gog' ? 'GOG' : platform === 'BattleNet' ? 'Battle.net' : platform === 'Ubisoft' ? 'Ubisoft Connect' : platform === 'Ea' ? 'EA App' : platform === 'Riot' ? 'Riot Games' : platform === 'Xbox' ? 'Xbox / PC Game Pass' : platform === 'Amazon' ? 'Amazon Games' : platform === 'Itch' ? 'itch.io' : platform;
 const isUnverifiedSteamConfigEntry = (game: Game) =>
   game.platform === 'Steam'
   && !game.is_installed
@@ -38,20 +41,42 @@ function GameCard({ game, favorite, launching, index = 0, onFavorite, onLaunch, 
   onProfile: () => void;
 }) {
   const typography = useAppearanceStore(s => s.typography);
-  const [editingCover, setEditingCover] = useState(false);
-  const [coverUrl, setCoverUrl] = useState('');
-  const [coverError, setCoverError] = useState('');
+  const [editingArtwork, setEditingArtwork] = useState(false);
+  const [artKind, setArtKind] = useState<'cover' | 'background'>('cover');
+  const [artUrl, setArtUrl] = useState('');
+  const [artFile, setArtFile] = useState<File | null>(null);
+  const [artError, setArtError] = useState('');
+  const [artBusy, setArtBusy] = useState(false);
   const art = gameCoverUrl(game);
   const launchUnavailable = !game.is_installed || game.launch_action.kind === 'unsupported';
-  async function saveCover(event: React.FormEvent) {
+  async function saveArtwork(event: React.FormEvent, reset = false) {
     event.preventDefault();
+    setArtBusy(true);
     try {
-      setCoverError('');
-      await invoke('set_game_cover', { id: game.id, url: coverUrl });
-      rememberCustomCover(game.id, coverUrl.trim());
-      setEditingCover(false);
+      setArtError('');
+      let reference: string | null = reset ? null : artUrl.trim();
+      if (!reset && artFile) {
+        if (artFile.size > 5 * 1024 * 1024) throw new Error('Choose an image under 5 MiB.');
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+          reader.onerror = () => reject(new Error('Could not read the image.'));
+          reader.readAsDataURL(artFile);
+        });
+        reference = await invoke<string>('import_game_artwork', { id: game.id, kind: artKind, data });
+      } else {
+        await invoke('set_game_artwork', { id: game.id, kind: artKind, reference });
+      }
+      if (artKind === 'cover') {
+        if (reference) rememberCustomCover(game.id, reference);
+        else forgetCustomCover(game.id);
+      }
+      setEditingArtwork(false);
+      setArtFile(null);
+      setArtUrl('');
       await onCoverSaved?.();
-    } catch (e) { setCoverError(String(e)); }
+    } catch (e) { setArtError(String(e)); }
+    finally { setArtBusy(false); }
   }
   return (
     <SpotlightCard
@@ -119,17 +144,28 @@ function GameCard({ game, favorite, launching, index = 0, onFavorite, onLaunch, 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-2.5">
         <button type="button" onClick={onProfile} className="text-xs font-semibold text-[#f3dfc5] transition hover:text-[#ff7888]">Game details →</button>
         {tauriBridge.isDesktop && (
-          <button type="button" onClick={() => setEditingCover(!editingCover)} className="text-xs text-[#bfa79a] transition hover:text-white">
-            {editingCover ? 'Close cover' : 'Edit cover'}
+          <button type="button" onClick={() => setEditingArtwork(!editingArtwork)} className="text-xs text-[#bfa79a] transition hover:text-white">
+            {editingArtwork ? 'Close artwork' : 'Edit artwork'}
           </button>
         )}
       </div>
-      {tauriBridge.isDesktop && editingCover && (
-        <form onSubmit={saveCover} className="space-y-2 border-t border-white/10 px-4 pb-3 pt-2.5">
-          <input aria-label="HTTPS cover image URL" type="url" required value={coverUrl} onChange={e => setCoverUrl(e.target.value)}
-            placeholder="https://…" className="gcc-control text-xs" />
-          <button className="gcc-btn py-1.5 text-xs">Save cover</button>
-          {coverError && <p role="alert" className="gcc-alert gcc-alert-err">{coverError}</p>}
+      {tauriBridge.isDesktop && editingArtwork && (
+        <form onSubmit={event => void saveArtwork(event)} className="space-y-2 border-t border-white/10 px-4 pb-3 pt-2.5">
+          <select aria-label="Artwork type" className="gcc-control text-xs" value={artKind}
+            onChange={e => { setArtKind(e.target.value as typeof artKind); setArtFile(null); setArtUrl(''); setArtError(''); }}>
+            <option value="cover">Cover</option><option value="background">Background</option>
+          </select>
+          <input aria-label="Store artwork HTTPS URL" type="url" value={artUrl} disabled={!!artFile}
+            onChange={e => setArtUrl(e.target.value)} placeholder="Supported store image URL" className="gcc-control text-xs" />
+          <label className="block text-xs text-neutral-400">Or choose a local image (up to 5 MiB)
+            <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="mt-1 block w-full text-xs"
+              onChange={e => setArtFile(e.target.files?.[0] ?? null)} />
+          </label>
+          <div className="flex gap-2">
+            <button disabled={artBusy || (!artFile && !artUrl.trim())} className="gcc-btn py-1.5 text-xs">Save artwork</button>
+            <button type="button" disabled={artBusy} onClick={event => void saveArtwork(event, true)} className="gcc-btn py-1.5 text-xs">Reset to default</button>
+          </div>
+          {artError && <p role="alert" className="gcc-alert gcc-alert-err">{artError}</p>}
         </form>
       )}
     </SpotlightCard>
@@ -137,6 +173,7 @@ function GameCard({ game, favorite, launching, index = 0, onFavorite, onLaunch, 
 }
 
 export const LibraryPage: React.FC = () => {
+  const dialogs = useDialogs();
   const activeTab = useGameStore(s => s.activeTab);
   useEffect(() => {
     if (activeTab === 'compatibility') document.getElementById('library-compatibility')?.scrollIntoView({ block: 'start' });
@@ -154,6 +191,8 @@ export const LibraryPage: React.FC = () => {
   const [collections, setCollections] = useState<GameCollection[]>([]);
   const [collectionId, setCollectionId] = useState<number | null>(null);
   const [managingCollections, setManagingCollections] = useState(false);
+  const [managingDuplicates, setManagingDuplicates] = useState(false);
+  const [showHealth, setShowHealth] = useState(false);
   const [collectionError, setCollectionError] = useState('');
   const [heroicStatus, setHeroicStatus] = useState<HeroicLauncherStatus | null>(null);
   const [heroicBusy, setHeroicBusy] = useState(false);
@@ -264,6 +303,19 @@ export const LibraryPage: React.FC = () => {
     }
   }
 
+  async function configureItch() {
+    try {
+      const current = await invoke<string>('get_itch_install_root');
+      const path = await dialogs.prompt('itch.io install folder — enter the folder containing your games, or clear to use the default.', current);
+      if (path === null) return;
+      await invoke('set_itch_install_root', { path });
+      await refreshGames();
+      setNotice({ text: 'itch.io folder saved. Library rescan requested.', error: false });
+    } catch (error) {
+      setNotice({ text: `Could not configure itch.io: ${String(error)}`, error: true });
+    }
+  }
+
   return (
     <div className="gcc-lib-page mx-auto w-full max-w-[1600px] space-y-6 p-5 md:p-8">
       <BlurFade>
@@ -281,6 +333,7 @@ export const LibraryPage: React.FC = () => {
           <p className="mt-2 max-w-lg text-sm text-[#d6c0b2]">Browse and launch your installed games from Steam, Epic and Heroic in one library.</p>
           </div>
           <div className="flex flex-col items-start gap-1.5">
+            {tauriBridge.isDesktop && <button type="button" className="gcc-button gcc-button-secondary" onClick={() => void configureItch()}>Configure itch.io folder</button>}
             {tauriBridge.isDesktop && <button type="button" onClick={() => void openHeroic()} disabled={!heroicStatus?.available || heroicBusy}
               title={heroicStatus?.installation ?? 'Heroic was not detected'}
               className="gcc-button gcc-button-secondary disabled:cursor-not-allowed disabled:opacity-50">
@@ -332,6 +385,12 @@ export const LibraryPage: React.FC = () => {
         {collectionError && <p role="alert" className="text-sm text-amber-300">Collections unavailable · {collectionError}</p>}
         {managingCollections && <CollectionManager games={games} collections={collections} onChanged={loadCollections}
           onClose={() => setManagingCollections(false)} />}
+        {managingDuplicates && <DuplicateManager games={games} onChanged={loadGames} />}
+        {showHealth && tauriBridge.isDesktop && <GameHealthPanel onChanged={loadGames} onRescan={async () => {
+          await refreshGames();
+          const error = useGameStore.getState().libraryError;
+          if (error) throw new Error(error);
+        }} />}
         <div className="flex flex-wrap gap-3">
           <select aria-label="Collection" value={collectionId ?? ''} onChange={e => setCollectionId(e.target.value ? Number(e.target.value) : null)}
             className="gcc-lib-control p-2 text-sm">
@@ -340,6 +399,10 @@ export const LibraryPage: React.FC = () => {
           </select>
           {tauriBridge.isDesktop && <button onClick={() => setManagingCollections(!managingCollections)}
             className="gcc-lib-control px-3 py-2 text-sm">Manage collections</button>}
+          {tauriBridge.isDesktop && <button onClick={() => setManagingDuplicates(!managingDuplicates)}
+            aria-expanded={managingDuplicates} className="gcc-lib-control px-3 py-2 text-sm">Manage duplicates</button>}
+          {tauriBridge.isDesktop && <button onClick={() => setShowHealth(!showHealth)} aria-expanded={showHealth}
+            className="gcc-lib-control px-3 py-2 text-sm">Game health</button>}
           <select aria-label="Installation status" value={installation} onChange={e => setInstallation(e.target.value as typeof installation)}
             className="gcc-lib-control p-2 text-sm">
             <option value="all">All installation states</option><option value="installed">Installed</option><option value="uninstalled">Not installed</option>

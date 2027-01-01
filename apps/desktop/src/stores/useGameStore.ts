@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { Game, GameSession, LaunchOutcome } from '../types/game';
 import { tauriBridge } from '../services/tauriBridge';
 import { parseLegacyFavoriteIds } from '../services/libraryModel.mjs';
-import { applyProfilePreset, finishSessionPreset } from '../services/sessionPreset';
 
 interface GameState {
   games: Game[];
@@ -16,7 +15,7 @@ interface GameState {
   setActiveTab: (tab: string) => void;
   setSelectedGame: (game: Game | null) => void;
   loadGames: () => Promise<void>;
-  launchCurrentGame: (id: string, skipProfilePreset?: boolean) => Promise<LaunchOutcome>;
+  launchCurrentGame: (id: string) => Promise<LaunchOutcome>;
   setFavorite: (game: Game, favorite: boolean) => Promise<void>;
   loadSessions: () => Promise<void>;
   refreshGames: () => Promise<void>;
@@ -62,17 +61,13 @@ export const useGameStore = create<GameState>((set, get) => ({
       set({ isLoading: false });
     }
   },
-  launchCurrentGame: async (id: string, skipProfilePreset = false) => {
+  launchCurrentGame: async (id: string) => {
     set({ activeSession: { status: 'requested', game_id: id } });
-    let applied = false;
     try {
-      if (!skipProfilePreset) applied = await applyProfilePreset(id);
       const res = await tauriBridge.launchGame(id);
       get().updateLaunchLifecycle(res);
-      if (res.status === 'failed' && applied) await finishSessionPreset(id);
       return res;
     } catch (error) {
-      if (applied) await finishSessionPreset(id);
       get().updateLaunchLifecycle({ status: 'failed', game_id: id, game_title: null, reason: String(error) });
       throw error;
     }

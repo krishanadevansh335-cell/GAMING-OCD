@@ -9,6 +9,13 @@ pub enum PlatformId {
     Heroic,
     Epic,
     Gog,
+    Ubisoft,
+    BattleNet,
+    Ea,
+    Riot,
+    Xbox,
+    Amazon,
+    Itch,
     Manual,
 }
 
@@ -19,6 +26,13 @@ impl PlatformId {
             Self::Heroic => "heroic",
             Self::Epic => "epic",
             Self::Gog => "gog",
+            Self::Ubisoft => "ubisoft",
+            Self::BattleNet => "battlenet",
+            Self::Ea => "ea",
+            Self::Riot => "riot",
+            Self::Xbox => "xbox",
+            Self::Amazon => "amazon",
+            Self::Itch => "itch",
             Self::Manual => "manual",
         }
     }
@@ -30,6 +44,14 @@ pub enum ProviderId {
     Steam,
     Epic,
     Heroic,
+    Ubisoft,
+    #[serde(rename = "battlenet")]
+    BattleNet,
+    Ea,
+    Riot,
+    Xbox,
+    Amazon,
+    Itch,
     Manual,
 }
 
@@ -39,6 +61,13 @@ impl ProviderId {
             Self::Steam => "steam",
             Self::Epic => "epic",
             Self::Heroic => "heroic",
+            Self::Ubisoft => "ubisoft",
+            Self::BattleNet => "battlenet",
+            Self::Ea => "ea",
+            Self::Riot => "riot",
+            Self::Xbox => "xbox",
+            Self::Amazon => "amazon",
+            Self::Itch => "itch",
             Self::Manual => "manual",
         }
     }
@@ -111,6 +140,8 @@ impl ProviderGameId {
 pub enum LaunchAction {
     Executable { path: String },
     StoreUri { uri: String },
+    RiotClient { path: String, product: String, patchline: String },
+    XboxApp { aumid: String },
     Unsupported { reason: String },
 }
 
@@ -133,6 +164,8 @@ pub struct GameMetadata {
     #[serde(default)]
     pub genres: Vec<String>,
     pub cover_art: Option<String>,
+    #[serde(default)]
+    pub cover_is_custom: bool,
     pub background_art: Option<String>,
     pub icon_art: Option<String>,
     pub source: Option<String>,
