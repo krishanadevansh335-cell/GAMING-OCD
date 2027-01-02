@@ -101,7 +101,7 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
   const [pauseGallery, setPauseGallery] = useState(false);
   const [launchMessage, setLaunchMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [heroSrc, setHeroSrc] = useState<string | undefined>(undefined);
+  const [heroSource, setHeroSource] = useState<{ gameId: string; src: string } | undefined>(undefined);
   const [socialPopup, setSocialPopup] = useState<'friends' | 'groups' | null>(null);
   const [friends, setFriends] = useState<HomeFriend[]>([]);
   const [communities, setCommunities] = useState<HomeCommunity[]>([]);
@@ -163,16 +163,18 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
 
   const dailyArtwork = useDailyDashboardArtwork();
   const rawHeroUrl = gameHeroUrl(featured);
-  const featuredHero = heroSrc || (featured ? fallbackArtForGame(featured) : dailyArtwork);
+  const resolvedHero = featured && heroSource?.gameId === featured.id ? heroSource.src : undefined;
+  const featuredHero = resolvedHero || (featured ? fallbackArtForGame(featured) : dailyArtwork);
+  const ambientArtwork = featuredHero || dailyArtwork;
 
   useEffect(() => {
-    if (!rawHeroUrl) { setHeroSrc(undefined); return; }
+    if (!featured || !rawHeroUrl) { setHeroSource(undefined); return; }
     let cancelled = false;
     void cachedArtwork(rawHeroUrl)
-      .then(val => { if (!cancelled) setHeroSrc(val); })
-      .catch(() => { if (!cancelled) setHeroSrc(rawHeroUrl); });
+      .then(src => { if (!cancelled) setHeroSource({ gameId: featured.id, src }); })
+      .catch(() => { if (!cancelled) setHeroSource({ gameId: featured.id, src: rawHeroUrl }); });
     return () => { cancelled = true; };
-  }, [rawHeroUrl]);
+  }, [rawHeroUrl, featured?.id]);
 
   useEffect(() => {
     if (!profile || communicationStatus !== 'connected') {
@@ -257,13 +259,13 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
 
   return (
     <div className="gcc-poster-home">
-      {/* Daily full-bleed artwork and ambient accents */}
-      {dailyArtwork && (
+      {/* Selected game art becomes the softened full-bleed atmosphere. */}
+      {ambientArtwork && (
         <div
-          key={`backdrop-${dailyArtwork}`}
+          key={`backdrop-${featured?.id ?? 'daily'}-${ambientArtwork}`}
           className="gcc-poster-backdrop"
           aria-hidden="true"
-          style={{ backgroundImage: `url("${dailyArtwork}")` }}
+          style={{ backgroundImage: `url("${ambientArtwork}")` }}
         />
       )}
       <div className="gcc-poster-atmosphere" aria-hidden="true" />

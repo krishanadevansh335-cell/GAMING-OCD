@@ -41,15 +41,15 @@
   --ph-atm: radial-gradient(ellipse at 50% 45%, rgba(209, 245, 228, 0.18), rgba(6, 24, 16, 0.64) 72%);
 }
 
-/* Daily artwork behind the dashboard */
+/* Featured game artwork, softened into ambient color behind the dashboard */
 .gcc-poster-backdrop {
   position: absolute;
-  inset: -40px;
+  inset: -72px;
   z-index: -2;
   background-size: cover;
   background-position: center;
-  filter: blur(2px) saturate(1.08) brightness(0.82);
-  transform: scale(1.06);
+  filter: blur(26px) saturate(1.12) brightness(0.48);
+  transform: scale(1.12);
   animation: gcc-poster-fade 650ms ease both;
 }
 
