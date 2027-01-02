@@ -15,7 +15,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libdbus-1-dev
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -37,7 +37,9 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Check Rust workspace
-        run: cargo check --workspace
+        run: |
+          set -o pipefail
+          cargo check --workspace --locked --message-format=json 2>&1 | node tools/annotate-cargo-errors.mjs
 
       - name: Test Rust workspace
         run: cargo test --workspace
