@@ -7,6 +7,8 @@ use axum::{
     Router,
 };
 use gcc_database::{LocalDatabase, LocalMusicTrackRecord, MusicFolderRecord, MusicPlaylistRecord};
+use lofty::prelude::{Accessor, AudioFile, TaggedFileExt};
+use lofty::probe::Probe;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -76,6 +78,53 @@ pub struct MusicSearchResult {
     pub navidrome_error: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct MusicActivity {
+    track: MusicTrack,
+    favorite: bool,
+    play_count: i64,
+    last_played: Option<String>,
+}
+
+#[tauri::command]
+pub fn music_activity_list(app: tauri::AppHandle) -> Result<Vec<MusicActivity>, String> {
+    Ok(open_db(&app)?
+        .list_music_activity()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter_map(|record| {
+            Some(MusicActivity {
+                track: serde_json::from_str(&record.track_json).ok()?,
+                favorite: record.favorite,
+                play_count: record.play_count,
+                last_played: record.last_played,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn music_activity_record(
+    app: tauri::AppHandle,
+    track: MusicTrack,
+    played: bool,
+    favorite: Option<bool>,
+) -> Result<(), String> {
+    if !matches!(track.provider.as_str(), "local" | "navidrome")
+        || track.id.is_empty()
+        || track.id.len() > 512
+        || track.title.len() > 4096
+        || track.artist.len() > 4096
+        || track.album.len() > 4096
+    {
+        return Err("Invalid music track.".into());
+    }
+    let json = serde_json::to_string(&track).map_err(|e| e.to_string())?;
+    open_db(&app)?
+        .record_music_activity(&track.provider, &track.id, &json, played, favorite)
+        .map_err(|e| e.to_string())
+}
+
 struct ProxyState {
     token: String,
     db_path: PathBuf,
@@ -109,6 +158,67 @@ fn navidrome_config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn open_db(app: &tauri::AppHandle) -> Result<LocalDatabase, String> {
     LocalDatabase::open(db_path(app)?).map_err(|e| e.to_string())
+}
+
+pub(super) fn local_track_path(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
+    let db = open_db(app)?;
+    let path = db
+        .get_local_music_track_path(id)
+        .map_err(|e| e.to_string())?
+        .ok_or("Track is not in the local music library.")?;
+    let root = db
+        .get_local_music_track_root(id)
+        .map_err(|e| e.to_string())?
+        .ok_or("Track folder is no longer in the local music library.")?;
+    let root = std::fs::canonicalize(root).map_err(|e| format!("Music folder is missing: {e}"))?;
+    let path = std::fs::canonicalize(path).map_err(|e| format!("Track is missing: {e}"))?;
+    if !path.starts_with(root) || !path.is_file() {
+        return Err("Track is outside its selected music folder or is not a file.".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn music_local_artwork(
+    app: tauri::AppHandle,
+    track_id: String,
+) -> Result<Option<String>, String> {
+    if let Ok(mut cache) = super::music_engine::artwork_cache().lock() {
+        if let Some(hit) = cache.get(&track_id) {
+            return Ok(Some(hit));
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        use base64::Engine;
+        let path = local_track_path(&app, &track_id)?;
+        let Ok(audio) = Probe::open(path).and_then(|probe| probe.read()) else {
+            return Ok(None);
+        };
+        let picture = audio
+            .primary_tag()
+            .or_else(|| audio.first_tag())
+            .and_then(|tag| tag.pictures().first());
+        let Some(picture) = picture else {
+            return Ok(None);
+        };
+        if picture.data().len() > 1_500_000 {
+            return Ok(None);
+        }
+        let mime = picture.mime_type().map(|m| m.as_str()).unwrap_or("");
+        if !matches!(mime, "image/jpeg" | "image/png" | "image/webp") {
+            return Ok(None);
+        }
+        let data_url = format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(picture.data())
+        );
+        if let Ok(mut cache) = super::music_engine::artwork_cache().lock() {
+            cache.insert(track_id, data_url.clone());
+        }
+        Ok(Some(data_url))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn read_navidrome_config_from(path: &Path) -> Result<NavidromeStoredConfig, String> {
@@ -648,7 +758,7 @@ fn parse_local_track_metadata(
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    Some(LocalMusicTrackRecord {
+    let mut track = LocalMusicTrackRecord {
         id,
         folder_id,
         file_path: canonical_str,
@@ -658,7 +768,24 @@ fn parse_local_track_metadata(
         duration_ms: None,
         format: ext,
         modified_at,
-    })
+    };
+    // Tags are optional. A damaged or unsupported file still gets a filename
+    // fallback in the library and reports a decoding error when played.
+    if let Ok(audio) = Probe::open(file).and_then(|probe| probe.read()) {
+        track.duration_ms = i64::try_from(audio.properties().duration().as_millis()).ok();
+        if let Some(tag) = audio.primary_tag().or_else(|| audio.first_tag()) {
+            if let Some(value) = tag.title().filter(|s| !s.trim().is_empty()) {
+                track.title = value.into_owned();
+            }
+            if let Some(value) = tag.artist().filter(|s| !s.trim().is_empty()) {
+                track.artist = value.into_owned();
+            }
+            if let Some(value) = tag.album().filter(|s| !s.trim().is_empty()) {
+                track.album = value.into_owned();
+            }
+        }
+    }
+    Some(track)
 }
 
 fn scan_directory_recursive(
@@ -667,6 +794,7 @@ fn scan_directory_recursive(
     folder_id: i64,
     depth: usize,
     out: &mut Vec<LocalMusicTrackRecord>,
+    cached: &HashMap<String, LocalMusicTrackRecord>,
 ) {
     if depth > MAX_SCAN_DEPTH || out.len() >= MAX_SCAN_TRACKS {
         return;
@@ -693,9 +821,21 @@ fn scan_directory_recursive(
             continue;
         }
         if meta.is_dir() {
-            scan_directory_recursive(root, &canonical, folder_id, depth + 1, out);
+            scan_directory_recursive(root, &canonical, folder_id, depth + 1, out, cached);
         } else if meta.is_file() {
-            if let Some(track) = parse_local_track_metadata(root, &canonical, folder_id) {
+            let key = canonical.to_string_lossy();
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64);
+            let previous = cached
+                .get(key.as_ref())
+                .filter(|track| Some(track.modified_at) == modified)
+                .cloned();
+            if let Some(track) =
+                previous.or_else(|| parse_local_track_metadata(root, &canonical, folder_id))
+            {
                 out.push(track);
             }
         }
@@ -725,7 +865,14 @@ pub fn music_add_folder(app: tauri::AppHandle, path: String) -> Result<MusicFold
         .add_music_folder(&normalized)
         .map_err(|e| e.to_string())?;
     let mut tracks = Vec::new();
-    scan_directory_recursive(&canonical, &canonical, folder.id, 0, &mut tracks);
+    scan_directory_recursive(
+        &canonical,
+        &canonical,
+        folder.id,
+        0,
+        &mut tracks,
+        &HashMap::new(),
+    );
     db.replace_folder_tracks(folder.id, &tracks)
         .map_err(|e| e.to_string())?;
     Ok(folder)
@@ -742,18 +889,30 @@ pub fn music_remove_folder(app: tauri::AppHandle, folder_id: i64) -> Result<(), 
 pub fn music_scan_folders(app: tauri::AppHandle) -> Result<usize, String> {
     let mut db = open_db(&app)?;
     let folders = db.list_music_folders().map_err(|e| e.to_string())?;
+    let existing = db
+        .list_local_music_tracks(None)
+        .map_err(|e| e.to_string())?;
     let mut total = 0usize;
+    let mut unavailable = 0usize;
     for folder in folders {
         let Ok(canonical) = std::fs::canonicalize(&folder.path) else {
-            db.replace_folder_tracks(folder.id, &[])
-                .map_err(|e| e.to_string())?;
+            // Keep the index when a removable or network drive is offline.
+            unavailable += 1;
             continue;
         };
         let mut tracks = Vec::new();
-        scan_directory_recursive(&canonical, &canonical, folder.id, 0, &mut tracks);
+        let cached = existing
+            .iter()
+            .filter(|t| t.folder_id == folder.id)
+            .map(|t| (t.file_path.clone(), t.clone()))
+            .collect();
+        scan_directory_recursive(&canonical, &canonical, folder.id, 0, &mut tracks, &cached);
         total += tracks.len();
         db.replace_folder_tracks(folder.id, &tracks)
             .map_err(|e| e.to_string())?;
+    }
+    if unavailable > 0 {
+        return Err(format!("Scanned {total} tracks. {unavailable} folder(s) were unavailable; their previous index was kept."));
     }
     Ok(total)
 }
@@ -776,6 +935,110 @@ pub fn music_list_playlists(app: tauri::AppHandle) -> Result<Vec<MusicPlaylistRe
     open_db(&app)?
         .list_music_playlists()
         .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct PlaylistImportResult {
+    playlist: MusicPlaylistRecord,
+    matched: usize,
+    skipped: usize,
+}
+
+fn playlist_path_key(path: &str) -> String {
+    let normalized = path.trim().replace('\\', "/");
+    if cfg!(target_os = "windows") {
+        normalized.to_lowercase()
+    } else {
+        normalized
+    }
+}
+
+/// Import only references already present in the user's indexed local library.
+#[tauri::command]
+pub fn music_import_local_playlist(
+    app: tauri::AppHandle,
+    name: String,
+    contents: String,
+) -> Result<PlaylistImportResult, String> {
+    if contents.len() > 1_048_576 {
+        return Err("Playlist text exceeds 1 MiB.".into());
+    }
+    let db = open_db(&app)?;
+    let indexed = db
+        .list_local_music_tracks(None)
+        .map_err(|e| e.to_string())?;
+    let by_path: HashMap<_, _> = indexed
+        .iter()
+        .map(|t| (playlist_path_key(&t.file_path), t))
+        .collect();
+    let entries: Vec<_> = contents
+        .lines()
+        .map(|l| l.trim().trim_start_matches('\u{feff}'))
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    if entries.len() > 5000 {
+        return Err("Playlist exceeds 5,000 entries.".into());
+    }
+    let matches: Vec<_> = entries
+        .iter()
+        .filter_map(|path| by_path.get(&playlist_path_key(path)).copied())
+        .collect();
+    if matches.is_empty() {
+        return Err(
+            "No entries match indexed local files. Use full paths from this library.".into(),
+        );
+    }
+    let playlist = db
+        .create_music_playlist(&name, "local")
+        .map_err(|e| e.to_string())?;
+    for track in &matches {
+        if let Err(error) = db.add_track_to_playlist(
+            playlist.id,
+            "local",
+            &track.id,
+            &track.title,
+            &track.artist,
+            &track.album,
+            track.duration_ms,
+        ) {
+            let _ = db.delete_music_playlist(playlist.id);
+            return Err(error.to_string());
+        }
+    }
+    Ok(PlaylistImportResult {
+        playlist,
+        matched: matches.len(),
+        skipped: entries.len() - matches.len(),
+    })
+}
+
+#[tauri::command]
+pub fn music_export_local_playlist(
+    app: tauri::AppHandle,
+    playlist_id: i64,
+) -> Result<String, String> {
+    let db = open_db(&app)?;
+    let playlists = db.list_music_playlists().map_err(|e| e.to_string())?;
+    let playlist = playlists
+        .iter()
+        .find(|p| p.id == playlist_id)
+        .ok_or("Playlist not found.")?;
+    let mut result = String::from("#EXTM3U\n");
+    for item in &playlist.items {
+        if item.provider != "local" {
+            continue;
+        }
+        if let Some(path) = db
+            .get_local_music_track_path(&item.track_id)
+            .map_err(|e| e.to_string())?
+        {
+            if !path.contains(['\r', '\n']) {
+                result.push_str(&path);
+                result.push('\n');
+            }
+        }
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1173,6 +1436,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn playlist_path_keys_normalize_separators() {
+        assert_eq!(
+            playlist_path_key("  C:\\Music\\song.flac  "),
+            playlist_path_key("C:/Music/song.flac")
+        );
+        assert_ne!(
+            playlist_path_key("C:/Music/a.flac"),
+            playlist_path_key("C:/Music/b.flac")
+        );
+    }
+
+    #[test]
     fn navidrome_url_validation_rules() {
         assert!(validate_navidrome_url("https://music.example.com").is_ok());
         assert!(validate_navidrome_url("http://127.0.0.1:4533").is_ok());
@@ -1238,7 +1513,14 @@ mod tests {
             .add_music_folder(&canonical_root.to_string_lossy())
             .unwrap();
         let mut tracks = Vec::new();
-        scan_directory_recursive(&canonical_root, &canonical_root, rec.id, 0, &mut tracks);
+        scan_directory_recursive(
+            &canonical_root,
+            &canonical_root,
+            rec.id,
+            0,
+            &mut tracks,
+            &HashMap::new(),
+        );
         assert_eq!(tracks.len(), 1);
         let track_id = tracks[0].id.clone();
         db.replace_folder_tracks(rec.id, &tracks).unwrap();

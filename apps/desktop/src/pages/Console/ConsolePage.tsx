@@ -8,6 +8,7 @@ import { useAppearanceStore } from '../../stores/useAppearanceStore';
 import { useGameStore } from '../../stores/useGameStore';
 import { directionalTarget, padDirection, type Direction } from './consoleNavigation';
 import { preferredGamepad, readDevicePreferences } from '../../services/devicePreferences';
+import { musicControllerAction, musicControllerEnabled } from '../../components/music/musicController';
 
 function moveFocus(root: HTMLElement, direction: Direction) {
   const items = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-console-nav]:not(:disabled)'))
@@ -44,6 +45,11 @@ function useConsoleNavigation(root: React.RefObject<HTMLDivElement>, onExit: () 
       }
       if (pad) {
         const buttons = pad.buttons.map(button => button.pressed);
+        if (musicControllerEnabled() && musicControllerAction(buttons)) {
+          previousButtons = buttons;
+          frame = window.requestAnimationFrame(poll);
+          return;
+        }
         const identity = `${pad.index}:${pad.id}`;
         if (previousPad !== identity) {
           previousPad = identity;

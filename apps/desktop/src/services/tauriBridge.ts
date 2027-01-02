@@ -1,4 +1,4 @@
-import { AudioDeviceInfo, Game, GameModeConfig, GameSession, LaunchOutcome, LibraryScanResult, MumbleStatus, SystemStats } from '../types/game';
+import { AudioDeviceInfo, Game, GameSession, LaunchOutcome, LibraryScanResult, MumbleStatus, SystemStats } from '../types/game';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { invokeCommand } from './libraryModel.mjs';
 
@@ -90,29 +90,6 @@ export const tauriBridge = {
   async requestReboot(targetOs: string, confirmation: 'RESTART'): Promise<string> {
     if (!isTauri()) throw new Error('OS handoff is unavailable in browser preview.');
     return await command<string>('request_os_reboot', { targetOs, confirmation });
-  },
-
-  async getGameModeConfig(): Promise<GameModeConfig> {
-    if (!isTauri()) {
-      return {
-        keep_running: [
-          'discord.exe',
-          'discordptb.exe',
-          'discordcanary.exe',
-          'teamspeak3.exe',
-          'steam.exe',
-          'steamservice.exe',
-          'steamwebhelper.exe',
-          'gameoverlayui.exe',
-        ],
-      };
-    }
-    return await command<GameModeConfig>('get_gamemode_config');
-  },
-
-  async updateGameModeConfig(config: GameModeConfig): Promise<void> {
-    if (!isTauri()) return;
-    await command<void>('update_gamemode_config', { config });
   },
 
   async getMumbleStatus(): Promise<MumbleStatus> {

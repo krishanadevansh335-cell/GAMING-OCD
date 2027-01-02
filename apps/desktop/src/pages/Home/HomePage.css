@@ -606,7 +606,19 @@
   border-radius: 12px;
   background: var(--ph-ink);
   color: #fff6ed;
+  overflow: hidden;
 }
+.gcc-pin-music-badge img { width: 100%; height: 100%; object-fit: cover; }
+.gcc-pin-seek {
+  width: 100%; height: 5px; appearance: none; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(to right, var(--ph-accent) var(--music-progress), #ffffff30 var(--music-progress));
+}
+.gcc-pin-seek::-webkit-slider-thumb { appearance: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ph-accent); }
+.gcc-pin-music-options { display: flex; align-items: center; gap: 6px; color: var(--ph-ink-soft); }
+.gcc-pin-music-options input { min-width: 0; width: 38px; accent-color: var(--ph-accent); }
+.gcc-pin-music-options small { font-size: 9px; white-space: nowrap; }
+.gcc-pin-music-options button[aria-pressed='true'] { color: var(--ph-accent); }
+html[data-music-gaming='true'] .gcc-pin-eq.is-playing span { animation: none; }
 
 .gcc-pin-music-badge.is-playing {
   background: var(--ph-accent);

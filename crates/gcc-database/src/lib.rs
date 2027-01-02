@@ -7,7 +7,38 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 use std::path::Path;
 
-const CURRENT_SCHEMA_VERSION: i64 = 7;
+const CURRENT_SCHEMA_VERSION: i64 = 8;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MusicActivityRecord {
+    pub provider: String,
+    pub track_id: String,
+    pub track_json: String,
+    pub favorite: bool,
+    pub play_count: i64,
+    pub last_played: Option<String>,
+}
+
+#[cfg(test)]
+mod music_activity_tests {
+    use super::*;
+
+    #[test]
+    fn activity_preserves_favorites_and_counts_plays() {
+        let db = LocalDatabase::open_in_memory().unwrap();
+        db.record_music_activity("local", "a", "{}", false, Some(true))
+            .unwrap();
+        db.record_music_activity("local", "a", "{}", true, None)
+            .unwrap();
+        db.record_music_activity("local", "a", "{}", true, None)
+            .unwrap();
+        let records = db.list_music_activity().unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(records[0].favorite);
+        assert_eq!(records[0].play_count, 2);
+        assert!(records[0].last_played.is_some());
+    }
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MusicFolderRecord {
@@ -534,12 +565,73 @@ impl LocalDatabase {
             version = 7;
         }
 
+        if version < 8 {
+            let transaction = connection.transaction().map_err(database_error)?;
+            transaction
+                .execute_batch(
+                    "CREATE TABLE music_activity (
+                    provider TEXT NOT NULL, track_id TEXT NOT NULL, track_json TEXT NOT NULL,
+                    favorite INTEGER NOT NULL DEFAULT 0, play_count INTEGER NOT NULL DEFAULT 0,
+                    last_played TEXT, PRIMARY KEY(provider, track_id)
+                 );
+                 INSERT INTO schema_migrations(version) VALUES (8);",
+                )
+                .map_err(database_error)?;
+            transaction.commit().map_err(database_error)?;
+            version = 8;
+        }
+
         if version != CURRENT_SCHEMA_VERSION {
             return Err(GccError::Database(format!(
                 "Unsupported database schema version {version}; expected {CURRENT_SCHEMA_VERSION}"
             )));
         }
         Ok(Self { connection })
+    }
+
+    pub fn record_music_activity(
+        &self,
+        provider: &str,
+        id: &str,
+        track_json: &str,
+        played: bool,
+        favorite: Option<bool>,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO music_activity(provider, track_id, track_json, favorite, play_count, last_played)
+             VALUES (?1, ?2, ?3, COALESCE(?4, 0), ?5, CASE WHEN ?5 = 1 THEN CURRENT_TIMESTAMP END)
+             ON CONFLICT(provider, track_id) DO UPDATE SET
+               track_json = excluded.track_json,
+               favorite = COALESCE(?4, music_activity.favorite),
+               play_count = music_activity.play_count + ?5,
+               last_played = CASE WHEN ?5 = 1 THEN CURRENT_TIMESTAMP ELSE music_activity.last_played END",
+            params![provider, id, track_json, favorite.map(i64::from), i64::from(played)],
+        ).map_err(database_error)?;
+        Ok(())
+    }
+
+    pub fn list_music_activity(&self) -> Result<Vec<MusicActivityRecord>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT provider, track_id, track_json, favorite, play_count, last_played
+             FROM music_activity ORDER BY last_played DESC LIMIT 10000",
+            )
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(MusicActivityRecord {
+                    provider: row.get(0)?,
+                    track_id: row.get(1)?,
+                    track_json: row.get(2)?,
+                    favorite: row.get::<_, i64>(3)? != 0,
+                    play_count: row.get(4)?,
+                    last_played: row.get(5)?,
+                })
+            })
+            .map_err(database_error)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(database_error)
     }
 
     pub fn list_music_folders(&self) -> Result<Vec<MusicFolderRecord>> {
@@ -675,6 +767,17 @@ impl LocalDatabase {
         self.connection
             .query_row(
                 "SELECT file_path FROM music_local_tracks WHERE id = ?1",
+                params![track_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(database_error)
+    }
+
+    pub fn get_local_music_track_root(&self, track_id: &str) -> Result<Option<String>> {
+        self.connection
+            .query_row(
+                "SELECT f.path FROM music_folders f JOIN music_local_tracks t ON t.folder_id = f.id WHERE t.id = ?1",
                 params![track_id],
                 |row| row.get(0),
             )

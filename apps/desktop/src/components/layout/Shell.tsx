@@ -48,7 +48,7 @@ export function Shell({ children, onConnectAccount, onEnterConsole }: { children
     setSelectedGame(game);
     navigate('profiles');
   }
-  const current = navItems.find(item => item.id === (activeTab === 'session' ? 'performance' : activeTab === 'compatibility' || activeTab === 'profiles' ? 'library' : activeTab));
+  const current = navItems.find(item => item.id === (activeTab === 'session' ? 'performance' : activeTab === 'compatibility' || activeTab === 'profiles' ? 'library' : ['devices', 'display', 'lighting'].includes(activeTab) ? 'hardware' : activeTab));
 
   function navigate(id: string) {
     setActiveTab(id);

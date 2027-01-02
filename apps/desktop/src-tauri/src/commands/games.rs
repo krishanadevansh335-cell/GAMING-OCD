@@ -3,9 +3,6 @@ use gcc_core::{
     LibraryScanResult, ProcessIdentity, ProviderId,
 };
 use gcc_database::LocalDatabase;
-use gcc_game_mode::{
-    GameModeConfig, GameModeController, ProcessPriorityLevel, SessionStartOptions,
-};
 use gcc_launcher::{
     candidate_process_ids, is_candidate_process_running, wait_for_new_candidate_process,
     LaunchExecution, LauncherService,
@@ -111,44 +108,6 @@ pub(super) fn backup_after_verified_exit(app: tauri::AppHandle, game_id: GameId)
         )
     {
         let _ = failure_app.emit("save-auto-backup-result", serde_json::json!({"ok": false, "error": format!("Could not start backup worker: {error}")}));
-    }
-}
-
-// Game Mode currently records a safe session without changing system settings.
-// Its journal is released on every normal watcher exit.
-struct GameModeLease(Option<String>);
-
-impl GameModeLease {
-    fn start(game_id: &str, pid: u32, executable: &str) -> Self {
-        let mut controller = GameModeController::new();
-        let options = SessionStartOptions {
-            game_id: game_id.to_owned(),
-            game_pid: pid,
-            game_exe: executable.to_owned(),
-            candidate_exes: vec![],
-            owner: "tauri".into(),
-            owner_pid: Some(std::process::id()),
-            priority: ProcessPriorityLevel::Normal,
-            switch_power_plan: false,
-            allow_power_switch_on_battery: false,
-        };
-        match controller.start_unified_session(options, false) {
-            Ok(session) => Self(Some(session.journal.session_id)),
-            Err(error) => {
-                eprintln!("GCC could not start safe Game Mode: {error}");
-                Self(None)
-            }
-        }
-    }
-}
-
-impl Drop for GameModeLease {
-    fn drop(&mut self) {
-        if let Some(id) = &self.0 {
-            if let Err(error) = GameModeController::stop_owned_session(id) {
-                eprintln!("GCC could not close Game Mode: {error}");
-            }
-        }
     }
 }
 
@@ -275,7 +234,6 @@ fn verify_store_handoff(
         },
     );
 
-    let _game_mode = GameModeLease::start(&game_id.to_string(), pid, &executable_name);
     super::frames::start_for_session(app.clone(), pid, session.id);
     loop {
         std::thread::sleep(STORE_HANDOFF_POLL_INTERVAL);
@@ -1057,17 +1015,11 @@ fn launch_game_internal(
             let exit_game_id = game_id;
             let exit_game_title = game_title;
             let exit_process = process.clone();
-            let executable_path = match &game.launch_action {
-                gcc_core::LaunchAction::Executable { path } => path.clone(),
-                _ => exit_game_title.clone(),
-            };
             let started_at = std::time::Instant::now();
             if let Err(error) = std::thread::Builder::new()
                 .name(format!("gcc-game-watch-{}", process.pid))
                 .spawn(move || {
                     let pid = child.id();
-                    let _game_mode =
-                        GameModeLease::start(&exit_game_id.to_string(), pid, &executable_path);
                     super::frames::start_for_session(app_handle.clone(), pid, exit_session.id);
                     match child.wait() {
                         Ok(status) => {
@@ -1280,32 +1232,4 @@ fn store_handoff_error(
     }
 
     format!("Could not hand off to the installed store client: {error}")
-}
-
-#[tauri::command]
-pub fn get_gamemode_config() -> Result<GameModeConfig, String> {
-    let mut launcher_guard = LAUNCHER.lock().map_err(|error| error.to_string())?;
-    if launcher_guard.is_none() {
-        *launcher_guard = Some(LauncherService::new());
-    }
-    launcher_guard
-        .as_ref()
-        .unwrap()
-        .game_mode
-        .get_config()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn update_gamemode_config(config: GameModeConfig) -> Result<(), String> {
-    let mut launcher_guard = LAUNCHER.lock().map_err(|error| error.to_string())?;
-    if launcher_guard.is_none() {
-        *launcher_guard = Some(LauncherService::new());
-    }
-    launcher_guard
-        .as_ref()
-        .unwrap()
-        .game_mode
-        .update_config(&config)
-        .map_err(|error| error.to_string())
 }

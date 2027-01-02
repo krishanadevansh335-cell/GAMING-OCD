@@ -9,8 +9,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            commands::hud::initialize_shortcut(app.handle().clone());
             commands::session_recovery::recover(app.handle().clone());
+            commands::frames::watch_foreground_games(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -70,21 +70,11 @@ pub fn run() {
             commands::games::migrate_legacy_favorites,
             commands::games::import_manual_game,
             commands::games::choose_game_executable,
-            commands::games::get_gamemode_config,
-            commands::games::update_gamemode_config,
             commands::performance::get_performance_metrics,
             commands::hardware_sensors::get_hardware_sensors,
             commands::performance::get_gpu_metrics,
             commands::frames::get_frame_capture_status,
             commands::frames::get_frame_stats,
-            commands::hud::toggle_performance_hud,
-            commands::hud::is_performance_hud_open,
-            commands::hud::get_hud_status,
-            commands::hud::update_hud_config,
-            commands::hud::set_hud_click_through,
-            commands::hud::sync_hud_voice_state,
-            commands::hud::get_hud_voice_state,
-            commands::hud::send_hud_voice_action,
             commands::saves::get_save_manager_state,
             commands::saves::register_save_folder,
             commands::saves::set_save_protection,
@@ -99,13 +89,7 @@ pub fn run() {
             commands::frames::stop_manual_frame_capture,
             commands::frames::get_benchmark_history,
             commands::performance::get_power_profiles,
-            commands::presets::get_game_mode_presets_state,
-            commands::presets::preview_game_mode_preset,
-            commands::presets::apply_game_mode_preset,
             commands::presets::restore_game_mode_preset,
-            commands::presets::save_custom_game_mode_preset,
-            commands::presets::reset_game_mode_presets,
-            commands::performance::get_default_keep_running,
             commands::compatibility::get_game_compatibility,
             commands::compatibility::refresh_game_compatibility,
             commands::compatibility::save_compatibility_evidence,
@@ -165,11 +149,29 @@ pub fn run() {
             commands::music::music_list_local_tracks,
             commands::music::music_list_playlists,
             commands::music::music_create_playlist,
+            commands::music::music_import_local_playlist,
+            commands::music::music_export_local_playlist,
             commands::music::music_delete_playlist,
             commands::music::music_add_playlist_item,
             commands::music::music_remove_playlist_item,
             commands::music::music_get_stream_url,
             commands::music::music_get_cover_url,
+            commands::music::music_local_artwork,
+            commands::music::music_activity_list,
+            commands::music::music_activity_record,
+            commands::music_engine::music_native_play,
+            commands::music_engine::music_native_control,
+            commands::music_engine::music_native_outputs,
+            commands::music_engine::music_native_status,
+            commands::music_engine::music_list_providers,
+            commands::system_media::music_system_update,
+            commands::system_media::external::music_external_sessions,
+            commands::system_media::external::music_external_control,
+            commands::music_online::music_online_search,
+            commands::music_online::music_online_trending,
+            commands::music_online::music_jamendo_config,
+            commands::music_online::music_save_jamendo_key,
+            commands::music_online::music_clear_jamendo_key,
             commands::communication::communication_register,
             commands::communication::communication_login,
             commands::communication::communication_logout,
@@ -189,10 +191,11 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 commands::display::revert_on_exit();
                 commands::replay::replay_hotkey_stop();
-                commands::hud::cleanup_hud();
                 commands::frames::stop_active_capture();
                 commands::recording::flush_all_recordings();
                 commands::music::shutdown_proxy();
+                commands::music_engine::shutdown();
+                commands::system_media::shutdown();
                 if let Err(error) = commands::presets::restore_owned_preset_on_exit() {
                     eprintln!("GCC could not restore Game Mode preset on exit: {error}");
                 }

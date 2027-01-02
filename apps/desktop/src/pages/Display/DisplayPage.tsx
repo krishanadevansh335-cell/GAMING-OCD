@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Monitor, RefreshCw } from 'lucide-react';
 
 type Display = { id: string; name: string; primary: boolean; width: number; height: number; hz: number; rates: number[] };
-export function DisplayPage() {
+export function DisplayPage({ embedded = false }: { embedded?: boolean }) {
   const [displays, setDisplays] = useState<Display[]>([]);
   const [rates, setRates] = useState<Record<string, number>>({});
   const [pending, setPending] = useState<string | null>(null);
@@ -49,9 +49,9 @@ export function DisplayPage() {
     } catch (error) { setMessage(String(error)); }
     finally { token.current = null; setPending(null); setBusy(false); await refresh(); }
   }
-  return <div className="space-y-5 p-4 md:p-6">
-    <header><p className="text-xs uppercase tracking-widest opacity-65">Hardware</p><h1 className="mt-1 text-3xl font-bold">ONYX Display</h1>
-      <p className="mt-2 text-sm opacity-75">Inspect connected displays and select a supported refresh rate.</p></header>
+  return <div className={embedded ? "space-y-5" : "space-y-5 p-4 md:p-6"}>
+    {!embedded && <header><p className="text-xs uppercase tracking-widest opacity-65">Hardware</p><h1 className="mt-1 text-3xl font-bold">ONYX Display</h1>
+      <p className="mt-2 text-sm opacity-75">Inspect connected displays and select a supported refresh rate.</p></header>}
     <button className="gcc-btn" disabled={!!pending || busy} onClick={() => void refresh()}><RefreshCw size={16} /> Refresh displays</button>
     {pending && <section className="gcc-card space-y-3 border border-amber-400/50 p-4" role="alert">
       <h2 className="font-semibold">Keep this display setting?</h2><p className="text-sm">Reverting automatically in {remaining} seconds.</p>

@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from 'react';
-import { AudioLines, Clapperboard, Cpu, Gamepad2, House, Library, Lightbulb, MessageCircle, Monitor, Radio, Settings2, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, Clapperboard, Cpu, Gamepad2, House, Library, MessageCircle, Monitor, Radio, Settings2, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { ShineBorder } from '../motion/GccMotion';
 import { APP_NAME } from '../../branding';
 
@@ -8,12 +8,10 @@ export interface NavigationItem { id: string; label: string; icon: LucideIcon }
 export const navItems: NavigationItem[] = [
   { id: 'home', label: 'Base', icon: House },
   { id: 'library', label: 'Vault', icon: Library },
-  { id: 'performance', label: 'Boost', icon: Cpu },
+  { id: 'performance', label: 'Performance', icon: Cpu },
   { id: 'streaming', label: 'Broadcast', icon: Radio },
   { id: 'replay', label: 'Replay', icon: Clapperboard },
-  { id: 'display', label: 'Display', icon: Monitor },
-  { id: 'devices', label: 'Devices', icon: Gamepad2 },
-  { id: 'lighting', label: 'Lighting', icon: Lightbulb },
+  { id: 'hardware', label: 'Hardware', icon: Monitor },
   { id: 'deck', label: 'ONYX Deck', icon: SlidersHorizontal },
   { id: 'audio', label: 'Comms', icon: AudioLines },
   { id: 'communication', label: 'Squad', icon: MessageCircle },
@@ -30,7 +28,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ active, mobileOpen, onNavigate, onClose, social, account }: SidebarProps) {
-  const activeNavigation = active === 'profiles' || active === 'compatibility' ? 'library' : active === 'session' ? 'performance' : active;
+  const activeNavigation = active === 'profiles' || active === 'compatibility' ? 'library' : active === 'session' ? 'performance' : ['devices', 'display', 'lighting'].includes(active) ? 'hardware' : active;
   function moveDockFocus(event: KeyboardEvent<HTMLElement>) {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'));

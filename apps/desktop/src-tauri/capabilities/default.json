@@ -3,8 +3,7 @@
   "identifier": "default",
   "description": "Default capabilities for the ONYX LUNCHER",
   "windows": [
-    "main",
-    "performance-hud"
+    "main"
   ],
   "permissions": [
     "core:default",

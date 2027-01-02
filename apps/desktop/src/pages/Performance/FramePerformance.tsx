@@ -23,6 +23,7 @@ interface CaptureEngineStatus {
 interface FrameStats {
   pid: number | null;
   manual: boolean;
+  automatic: boolean;
   stream_rows: number;
   target_rows: number;
   fps: number | null;
@@ -182,7 +183,7 @@ export function FramePerformance() {
         <span className={`gcc-pill ${stats?.pid ? 'gcc-pill-emerald' : 'gcc-pill-slate'}`}>
           {stats?.pid ? `Capturing PID ${stats.pid}` : pid ? `Detected PID ${pid}` : 'Idle'}
         </span>
-        {engine?.etw_note && <span className="text-neutral-500">{engine.etw_note}</span>}
+        <span className="text-neutral-500">Automatic game detection enabled on Windows</span>
       </div>
 
       {engine?.etw_permission_state === 'denied' && engine.setup_guidance && (
@@ -198,7 +199,9 @@ export function FramePerformance() {
 
       {isTauri() && !stats?.pid && (
         <div className="gcc-card-subtle space-y-2.5">
-          <p className="text-xs font-medium text-neutral-300">Already playing? Attach to the game’s rendering process for live FPS.</p>
+          <p className="text-xs font-medium text-neutral-300">ONYX automatically starts FPS capture when an installed game comes to the foreground.</p>
+          <details className="gcc-performance-details">
+          <summary>Advanced · Select a process manually</summary>
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void refreshTargets()} className="gcc-btn py-1.5 text-xs">
               <RefreshCw size={13} /> Refresh processes
@@ -212,12 +215,13 @@ export function FramePerformance() {
             </ShimmerButton>
           </div>
           <p className="text-[11px] text-neutral-500">Manual captures show live metrics without saving a game benchmark.</p>
+          </details>
         </div>
       )}
 
       {stats?.manual && stats.pid && (
         <button onClick={() => void stopManual()} className="gcc-btn gcc-btn-danger py-1.5 text-xs">
-          Stop manual capture
+          {stats.automatic ? 'Stop automatic capture' : 'Stop manual capture'}
         </button>
       )}
       {actionError && <p role="alert" className="gcc-alert gcc-alert-err">{actionError}</p>}
@@ -230,7 +234,7 @@ export function FramePerformance() {
               : stats.stream_rows > 0
                 ? `PresentMon received ${stats.stream_rows} rows from other processes and none from the selected game.`
                 : 'Waiting for PresentMon frame events…'
-            : 'No live frame data yet. Launch a game through Onyx or attach to a running process above.'}
+            : 'Waiting for an installed game. Open or focus your game to start capture automatically.'}
         </p>
       )}
 

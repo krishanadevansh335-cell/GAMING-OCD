@@ -10,9 +10,7 @@ import { AudioPage } from '../pages/Audio/AudioPage';
 import { StreamingPage } from '../pages/Streaming/StreamingPage';
 import { DeckPage } from '../pages/Deck/DeckPage';
 import { ReplayPage } from '../pages/Replay/ReplayPage';
-import { DisplayPage } from '../pages/Display/DisplayPage';
-import { DevicesPage } from '../pages/Devices/DevicesPage';
-import { LightingPage } from '../pages/Lighting/LightingPage';
+import { HardwarePage } from '../pages/Hardware/HardwarePage';
 import { useReplayStore } from '../stores/useReplayStore';
 import { SettingsPage } from '../pages/Settings/SettingsPage';
 import { isTauri } from '@tauri-apps/api/core';
@@ -24,8 +22,6 @@ import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { CommunicationPage } from '../pages/Communication/CommunicationPage';
 import { GameProfilesPage } from '../pages/Profiles/GameProfilesPage';
 import { GamingSessionPage } from '../pages/Session/GamingSessionPage';
-import { HudVoiceBridge } from '../components/communication/HudVoiceBridge';
-import { finishSessionPreset } from '../services/sessionPreset';
 import { prefetchGameCovers } from '../services/artwork';
 import { ensureAutomaticMetadata } from '../services/metadataRefresh';
 import { useAppearanceStore } from '../stores/useAppearanceStore';
@@ -33,6 +29,9 @@ import { ConsolePage } from '../pages/Console/ConsolePage';
 import { useConsoleMode } from '../pages/Console/useConsoleMode';
 import { DialogProvider } from '../components/dialogs/DialogProvider';
 import { MusicPlayback } from '../components/music/MusicPlayback';
+import { GameMusicAutomation } from '../components/music/GameMusicAutomation';
+import { MusicRuntime } from '../components/music/MusicRuntime';
+import { SystemMediaControls } from '../components/music/SystemMediaControls';
 import { UpdatePrompt } from '../components/common/UpdatePrompt';
 import { useUpdaterStore } from '../store/useUpdaterStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
@@ -135,9 +134,6 @@ const AppContent: React.FC = () => {
     void listen<LaunchOutcome>('game-launch-lifecycle', event => {
       const store = useGameStore.getState();
       store.updateLaunchLifecycle(event.payload);
-      if (event.payload.status === 'exited' || event.payload.status === 'failed') {
-        void finishSessionPreset(event.payload.game_id);
-      }
       if (event.payload.status === 'exited') void store.loadSessions();
     }).then(dispose => {
       if (disposed) dispose();
@@ -171,11 +167,10 @@ const AppContent: React.FC = () => {
       case 'replay':
         return <ReplayPage />;
       case 'display':
-        return <DisplayPage />;
       case 'devices':
-        return <DevicesPage />;
       case 'lighting':
-        return <LightingPage />;
+      case 'hardware':
+        return <HardwarePage key={activeTab} initialSection={activeTab === 'display' || activeTab === 'lighting' ? activeTab : 'devices'} />;
       case 'settings':
         return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
       case 'communication':
@@ -189,7 +184,9 @@ const AppContent: React.FC = () => {
     <ActivitySync />
     <UpdatePrompt />
     <MusicPlayback />
-    <HudVoiceBridge />
+    <MusicRuntime />
+    <SystemMediaControls />
+    <GameMusicAutomation />
     {consoleMode.open ? <ConsolePage onExit={consoleMode.exit} notice={consoleMode.notice} /> : <Shell onEnterConsole={consoleMode.enter} onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
       {consoleMode.notice && <p role="status" className="gcc-alert">{consoleMode.notice}</p>}
       {backupNotice && <div role="status" className="mb-3 rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">

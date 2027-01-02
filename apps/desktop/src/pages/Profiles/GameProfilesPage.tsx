@@ -14,8 +14,6 @@ import './GameProfilesPage.css';
 export interface GameProfile {
   power_preset_id: string | null;
   apply_power_on_launch: boolean;
-  hud_corner: string;
-  hud_scale: number;
   recording_quality: 'balanced' | 'high' | 'ultra';
   recording_microphone: boolean;
   launch_arguments: string[];

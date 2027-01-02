@@ -10,7 +10,7 @@ function readPads(): Pad[] {
   return Array.from(navigator.getGamepads()).filter((p): p is Gamepad => !!p && p.connected)
     .map(p => ({ index: p.index, id: p.id, mapping: p.mapping, axes: Array.from(p.axes), buttons: p.buttons.map(b => b.pressed) }));
 }
-export function DevicesPage() {
+export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const [devices, setDevices] = useState<Peripheral[]>([]);
   const [pads, setPads] = useState<Pad[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -35,9 +35,9 @@ export function DevicesPage() {
     return () => window.clearInterval(timer);
   }, []);
   const pad = pads.find(p => p.index === selected) ?? pads[0];
-  return <div className="space-y-5 p-4 md:p-6">
-    <header><p className="text-xs uppercase tracking-widest opacity-65">Hardware</p><h1 className="mt-1 text-3xl font-bold">ONYX Devices</h1>
-      <p className="mt-2 text-sm opacity-75">Inspect input devices and test controller inputs.</p></header>
+  return <div className={embedded ? "space-y-5" : "space-y-5 p-4 md:p-6"}>
+    {!embedded && <header><p className="text-xs uppercase tracking-widest opacity-65">Hardware</p><h1 className="mt-1 text-3xl font-bold">ONYX Devices</h1>
+      <p className="mt-2 text-sm opacity-75">Inspect input devices and test controller inputs.</p></header>}
     <section className="gcc-card space-y-4 p-5">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><Gamepad2 size={20} /> Controller tester</h2>
       {!pad && <p className="text-sm opacity-75">Connect a controller and press a button to make it visible.</p>}

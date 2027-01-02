@@ -63,4 +63,15 @@ describe('useMusicStore', () => {
     expect(useMusicStore.getState().currentIndex).toBe(-1);
     expect(useMusicStore.getState().isPlaying).toBe(false);
   });
+
+  it('reorders the queue without changing the playing track', () => {
+    const a = track('1'), b = track('2'), c = track('3');
+    const store = useMusicStore.getState();
+    store.playTrack(b, [a, b, c]);
+    store.moveQueueItem(0, 2);
+    expect(useMusicStore.getState().queue.map(t => t.id)).toEqual(['2', '3', '1']);
+    expect(useMusicStore.getState().currentIndex).toBe(0);
+    store.moveQueueItem(0, 2);
+    expect(useMusicStore.getState().queue[useMusicStore.getState().currentIndex].id).toBe('2');
+  });
 });

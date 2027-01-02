@@ -10,7 +10,7 @@ function hex(color: [number, number, number] | null) {
 function rgb(value: string): [number, number, number] {
   return [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16)) as [number, number, number];
 }
-export function LightingPage() {
+export function LightingPage({ embedded = false }: { embedded?: boolean }) {
   const [devices, setDevices] = useState<LightDevice[]>([]);
   const [colors, setColors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -35,9 +35,9 @@ export function LightingPage() {
     finally { setBusy(false); }
   }
   return <div className="gcc-content-page space-y-5">
-    <header><p className="text-xs uppercase tracking-widest opacity-70">Hardware</p>
+    {!embedded && <header><p className="text-xs uppercase tracking-widest opacity-70">Hardware</p>
       <h1 className="mt-1 text-3xl font-bold">ONYX Lighting</h1>
-      <p className="mt-2 text-sm opacity-75">Set colors on devices exposed by your local OpenRGB SDK server.</p></header>
+      <p className="mt-2 text-sm opacity-75">Set colors on devices exposed by your local OpenRGB SDK server.</p></header>}
     <section className="gcc-card space-y-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-semibold"><Lightbulb size={19} /> OpenRGB connection</h2>

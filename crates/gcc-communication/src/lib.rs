@@ -81,11 +81,22 @@ pub struct CommunicationClient {
 
 impl CommunicationClient {
     pub fn new(base_url: impl Into<String>) -> Self {
+        let base_url = base_url.into().trim_end_matches('/').to_owned();
+        let loopback = reqwest::Url::parse(&base_url)
+            .ok()
+            .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+        let builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(20));
+        // Local services must not be routed through a system or environment proxy.
+        let builder = if loopback {
+            builder.no_proxy()
+        } else {
+            builder
+        };
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_owned(),
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(std::time::Duration::from_secs(20))
+            base_url,
+            http: builder
                 .build()
                 .expect("communication HTTP client initialization failed"),
         }
@@ -263,6 +274,20 @@ fn format_api_error(status: reqwest::StatusCode, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the local communication service on port 47832"]
+    async fn live_registration_validation_reaches_local_service() {
+        let error = CommunicationClient::new("http://127.0.0.1:47832")
+            .register(&Registration {
+                username: "x".into(),
+                email: "invalid".into(),
+                password: "x".into(),
+            })
+            .await
+            .unwrap_err();
+        assert!(error.contains("HTTP 400"), "{error}");
+    }
     #[test]
     fn websocket_scheme_follows_http_scheme() {
         assert_eq!(

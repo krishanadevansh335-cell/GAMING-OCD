@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import {
-  ArrowRight, ChevronRight, Gamepad2, Headphones,
+  ArrowRight, ChevronRight, Gamepad2, Headphones, Heart, Volume2,
   MessageCircle, Pause, Play, SkipBack, SkipForward, Users, X,
 } from 'lucide-react';
 import { useGameStore } from '../../stores/useGameStore';
 import { useMusicStore } from '../../stores/useMusicStore';
+import { musicService } from '../../services/musicService';
 import { useCommunicationStore } from '../../stores/useCommunicationStore';
 import { communicationService } from '../../services/communicationService';
 import { describeLaunchOutcome } from '../../services/libraryModel.mjs';
@@ -142,6 +144,19 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
   const musicPlaying = useMusicStore(s => s.isPlaying);
   const musicTime = useMusicStore(s => s.currentTime);
   const musicDuration = useMusicStore(s => s.duration);
+  const musicCover = useMusicStore(s => s.coverUrl);
+  const musicVolume = useMusicStore(s => s.volume);
+  const seekMusic = useMusicStore(s => s.seek);
+  const setMusicVolume = useMusicStore(s => s.setVolume);
+  const [musicFavorite, setMusicFavorite] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setMusicFavorite(false);
+    if (music && isTauri()) void musicService.activity().then(items => {
+      if (active) setMusicFavorite(items.some(item => item.track.id === music.id && item.track.provider === music.provider && item.favorite));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [music?.id, music?.provider]);
   const toggleMusic = useMusicStore(s => s.togglePlay);
   const previousMusic = useMusicStore(s => s.prev);
   const nextMusic = useMusicStore(s => s.next);
@@ -385,7 +400,7 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
               <span className="gcc-pin-anchor is-right" aria-hidden="true" />
               <div className="gcc-pin-music-row">
                 <span className={`gcc-pin-music-badge${musicPlaying ? ' is-playing' : ''}`}>
-                  <Headphones size={15} />
+                  {musicCover ? <img src={musicCover} alt="" /> : <Headphones size={15} />}
                 </span>
                 <div className="min-w-0 flex-1">
                   <strong>{music?.title ?? 'AUDIO STUDIO'}</strong>
@@ -408,9 +423,22 @@ export function HomePage({ onConnectAccount }: { onConnectAccount?: () => void }
                 </div>
               </div>
               {music && (
-                <div className="gcc-pin-progress" aria-hidden="true">
-                  <i style={{ width: `${musicPct}%` }} />
-                </div>
+                <>
+                  <input className="gcc-pin-seek" type="range" min={0} max={musicDuration || 1} step={0.5}
+                    value={Math.min(musicTime, musicDuration || 1)} aria-label="Music playback position"
+                    onChange={e => seekMusic(Number(e.target.value))} style={{ '--music-progress': `${musicPct}%` } as React.CSSProperties} />
+                  <div className="gcc-pin-music-options">
+                    <button aria-label={musicFavorite ? 'Remove favorite' : 'Favorite track'} aria-pressed={musicFavorite} onClick={() => {
+                      const favorite = !musicFavorite;
+                      void musicService.recordActivity(music, false, favorite).then(() => setMusicFavorite(favorite))
+                        .catch(error => useMusicStore.getState().setError(String(error)));
+                    }}><Heart size={13} fill={musicFavorite ? 'currentColor' : 'none'} /></button>
+                    <Volume2 size={13} />
+                    <input aria-label="Music volume" type="range" min={0} max={1} step={0.02} value={musicVolume}
+                      onChange={e => setMusicVolume(Number(e.target.value))} />
+                    <small>{Math.floor(musicTime / 60)}:{String(Math.floor(musicTime % 60)).padStart(2, '0')} / {Math.floor(musicDuration / 60)}:{String(Math.floor(musicDuration % 60)).padStart(2, '0')}</small>
+                  </div>
+                </>
               )}
             </div>
 

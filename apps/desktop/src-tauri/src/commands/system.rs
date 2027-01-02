@@ -42,7 +42,7 @@ pub fn get_system_summary() -> SystemSummary {
         os_name: std::env::consts::OS.to_string(),
         hostname: detected_hostname(),
         arch: std::env::consts::ARCH.to_string(),
-        active_game_mode: gcc_game_mode::GameModeController::has_active_session().unwrap_or(false),
+        active_game_mode: false,
         bazzite: platform_linux::is_bazzite(),
         steam_gaming_mode: cfg!(target_os = "linux")
             && std::env::var("SteamGamepadUI").is_ok_and(|v| v == "1"),

@@ -22,6 +22,8 @@ struct Capture {
     window: FrameWindow,
     error: Option<String>,
     manual: bool,
+    automatic: bool,
+    skipped_process: Option<(u32, u64)>,
     stream_rows: u64,
     target_rows: u64,
 }
@@ -331,6 +333,7 @@ pub struct CaptureSnapshot {
     #[serde(flatten)]
     stats: FrameStats,
     manual: bool,
+    automatic: bool,
     stream_rows: u64,
     target_rows: u64,
 }
@@ -341,6 +344,7 @@ pub fn get_frame_stats() -> Result<CaptureSnapshot, String> {
     Ok(CaptureSnapshot {
         stats: state.window.summarize(state.pid, state.error.clone()),
         manual: state.manual,
+        automatic: state.automatic,
         stream_rows: state.stream_rows,
         target_rows: state.target_rows,
     })
@@ -384,17 +388,79 @@ pub async fn attach_frame_capture(pid: u32) -> Result<(), String> {
     if capture().lock().map_err(|e| e.to_string())?.pid.is_some() {
         return Err("A capture is already active.".into());
     }
-    start_capture(pid, None).await
+    start_capture(pid, None, false).await
 }
 
 #[tauri::command]
 pub fn stop_manual_frame_capture() -> Result<(), String> {
-    let manual = capture().lock().map_err(|e| e.to_string())?.manual;
-    if !manual {
-        return Err("There is no manual capture to stop.".into());
+    {
+        let mut state = capture().lock().map_err(|e| e.to_string())?;
+        if !state.manual {
+            return Err("There is no external capture to stop.".into());
+        }
+        state.skipped_process = state.pid.and_then(|pid| {
+            platform_windows::get_process_creation_time(pid).map(|created| (pid, created))
+        });
     }
     stop_active_capture();
     Ok(())
+}
+
+/// Detect installed games when they become the foreground application. Launcher
+/// sessions retain ownership of capture and benchmark persistence.
+pub fn watch_foreground_games(app: tauri::AppHandle) {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut retry_after = std::time::Instant::now();
+        let mut refreshed_at = None::<std::time::Instant>;
+        let mut games = Vec::new();
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if std::time::Instant::now() < retry_after
+                || !capture().lock().is_ok_and(|s| s.pid.is_none())
+            {
+                continue;
+            }
+            if refreshed_at.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
+                let handle = app.clone();
+                if let Some(updated) = tokio::task::spawn_blocking(move || {
+                    super::games::database_for_app(&handle)
+                        .ok()?
+                        .get_all_games()
+                        .ok()
+                })
+                .await
+                .ok()
+                .flatten()
+                {
+                    games = updated;
+                    refreshed_at = Some(std::time::Instant::now());
+                }
+            }
+            let candidate = frame_target::foreground_game(&games);
+            let Some(pid) = candidate else {
+                continue;
+            };
+            let created = platform_windows::get_process_creation_time(pid);
+            if created.is_none()
+                || capture()
+                    .lock()
+                    .is_ok_and(|s| s.skipped_process == created.map(|time| (pid, time)))
+            {
+                continue;
+            }
+            if let Err(error) = start_capture(pid, None, true).await {
+                if let Ok(mut state) = capture().lock() {
+                    if state.pid.is_none() {
+                        state.error = Some(error);
+                    }
+                }
+                retry_after = std::time::Instant::now() + Duration::from_secs(30);
+            }
+        }
+    });
 }
 
 /// Start capture only after the launcher has verified a game process.
@@ -416,7 +482,7 @@ pub fn start_for_session(app: tauri::AppHandle, pid: u32, session_id: uuid::Uuid
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
-        if let Err(error) = start_capture(target, Some((app.clone(), session_id))).await {
+        if let Err(error) = start_capture(target, Some((app.clone(), session_id)), false).await {
             if let Ok(mut state) = capture().lock() {
                 if state.pid.is_none() {
                     state.error = Some(error);
@@ -436,7 +502,8 @@ pub fn start_for_session(app: tauri::AppHandle, pid: u32, session_id: uuid::Uuid
                     .ok()
                     .flatten();
                 if let Some(child) = child {
-                    if let Err(error) = start_capture(child, Some((app.clone(), session_id))).await
+                    if let Err(error) =
+                        start_capture(child, Some((app.clone(), session_id)), false).await
                     {
                         if let Ok(mut state) = capture().lock() {
                             state.error = Some(error);
@@ -452,6 +519,7 @@ pub fn start_for_session(app: tauri::AppHandle, pid: u32, session_id: uuid::Uuid
 async fn start_capture(
     pid: u32,
     session: Option<(tauri::AppHandle, uuid::Uuid)>,
+    automatic: bool,
 ) -> Result<(), String> {
     if !cfg!(target_os = "windows") {
         return Err("PresentMon capture is available on Windows.".into());
@@ -509,6 +577,9 @@ async fn start_capture(
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
     let generation = {
         let mut state = capture().lock().map_err(|e| e.to_string())?;
+        if automatic && state.pid.is_some() {
+            return Err("A capture is already active.".into());
+        }
         if let Some(prev_tx) = state.shutdown_tx.take() {
             if let Some(name) = state.session_name.take() {
                 stop_owned_trace(&name);
@@ -518,6 +589,7 @@ async fn start_capture(
         state.generation += 1;
         state.pid = Some(pid);
         state.manual = session.is_none();
+        state.automatic = automatic;
         state.stream_rows = 0;
         state.target_rows = 0;
         state.session_name = Some(session_name.clone());

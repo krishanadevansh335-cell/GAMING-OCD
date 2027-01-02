@@ -10,17 +10,23 @@ interface MusicState {
   currentTime: number;
   duration: number;
   volume: number;
+  muted: boolean;
+  toggleMute: () => void;
+  ducked: boolean;
+  setDucked: (ducked: boolean) => void;
   shuffle: boolean;
   repeat: RepeatMode;
   error: string | null;
   coverUrl: string | null;
+  coverTrackKey: string | null;
   coverLoading: boolean;
   setCoverLoading: (loading: boolean) => void;
-  setCoverUrl: (url: string | null) => void;
+  setCoverUrl: (url: string | null, trackKey?: string) => void;
   seek: (seconds: number) => void;
   playTrack: (track: MusicTrack, contextQueue?: MusicTrack[]) => void;
   addToQueue: (track: MusicTrack) => void;
   removeFromQueue: (index: number) => void;
+  moveQueueItem: (from: number, to: number) => void;
   clearQueue: () => void;
   togglePlay: () => void;
   setPlaying: (playing: boolean) => void;
@@ -41,13 +47,18 @@ export const useMusicStore = create<MusicState>((set, get) => ({
   currentTime: 0,
   duration: 0,
   volume: 0.8,
+  muted: false,
+  toggleMute: () => set(s => ({ muted: !s.muted })),
+  ducked: false,
+  setDucked: (ducked) => set({ ducked }),
   shuffle: false,
   repeat: 'off',
   error: null,
   coverUrl: null,
+  coverTrackKey: null,
   coverLoading: false,
   setCoverLoading: (coverLoading) => set({ coverLoading }),
-  setCoverUrl: (coverUrl) => set({ coverUrl }),
+  setCoverUrl: (coverUrl, trackKey) => set({ coverUrl, coverTrackKey: coverUrl ? trackKey ?? null : null }),
   seek: (seconds) => {
     const duration = get().duration;
     const time = Math.max(0, Math.min(duration || 0, seconds));
@@ -91,6 +102,18 @@ export const useMusicStore = create<MusicState>((set, get) => ({
     set({ queue: nextQueue, currentIndex: nextIndex });
   },
 
+  moveQueueItem: (from, to) => {
+    const { queue, currentIndex } = get();
+    if (from < 0 || to < 0 || from >= queue.length || to >= queue.length || from === to) return;
+    const reordered = [...queue];
+    const [item] = reordered.splice(from, 1);
+    reordered.splice(to, 0, item);
+    const index = currentIndex === from ? to
+      : from < currentIndex && to >= currentIndex ? currentIndex - 1
+      : from > currentIndex && to <= currentIndex ? currentIndex + 1 : currentIndex;
+    set({ queue: reordered, currentIndex: index });
+  },
+
   clearQueue: () =>
     set({ queue: [], currentIndex: -1, isPlaying: false, currentTime: 0, duration: 0, error: null }),
 
@@ -110,8 +133,8 @@ export const useMusicStore = create<MusicState>((set, get) => ({
       return;
     }
     if (shuffle && queue.length > 1) {
-      let pick = (currentIndex + 1) % queue.length;
-      if (pick === currentIndex) pick = 0;
+      const offset = 1 + Math.floor(Math.random() * (queue.length - 1));
+      const pick = (currentIndex + offset) % queue.length;
       set({ currentIndex: pick, currentTime: 0, isPlaying: true, error: null });
       return;
     }
@@ -128,7 +151,7 @@ export const useMusicStore = create<MusicState>((set, get) => ({
     const { queue, currentIndex, currentTime } = get();
     if (queue.length === 0) return;
     if (currentTime > 3) {
-      set({ currentTime: 0 });
+      get().seek(0);
       return;
     }
     const prevIdx = currentIndex > 0 ? currentIndex - 1 : queue.length - 1;
