@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">GCC liquid glass dashboard concept</title>
+  <desc id="desc">A gaming control center home dashboard with a frosted glass sidebar, featured game hero, game library row, and three glass information panels.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#30131f"/><stop offset=".52" stop-color="#110d16"/><stop offset="1" stop-color="#071610"/></linearGradient>
+    <radialGradient id="redGlow"><stop stop-color="#c52d49" stop-opacity=".52"/><stop offset="1" stop-color="#7b102d" stop-opacity="0"/></radialGradient>
+    <radialGradient id="greenGlow"><stop stop-color="#23b879" stop-opacity=".38"/><stop offset="1" stop-color="#0b724c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0ed" stop-opacity=".17"/><stop offset=".4" stop-color="#9c4a5c" stop-opacity=".13"/><stop offset="1" stop-color="#140910" stop-opacity=".66"/></linearGradient>
+    <linearGradient id="glassDark" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff4f0" stop-opacity=".12"/><stop offset="1" stop-color="#1a0a12" stop-opacity=".76"/></linearGradient>
+    <linearGradient id="hero" x1="0" y1="0" x2="1" y2=".8"><stop stop-color="#210c18"/><stop offset=".46" stop-color="#711a35"/><stop offset="1" stop-color="#123829"/></linearGradient>
+    <linearGradient id="play" x2="1"><stop stop-color="#ff566a"/><stop offset="1" stop-color="#bd1d3a"/></linearGradient>
+    <linearGradient id="cover1" x2=".8" y2="1"><stop stop-color="#fac21c"/><stop offset="1" stop-color="#e44b24"/></linearGradient>
+    <linearGradient id="cover2" x2=".8" y2="1"><stop stop-color="#536b8d"/><stop offset="1" stop-color="#101a31"/></linearGradient>
+    <linearGradient id="cover3" x2=".8" y2="1"><stop stop-color="#842b37"/><stop offset="1" stop-color="#22111d"/></linearGradient>
+    <linearGradient id="cover4" x2=".8" y2="1"><stop stop-color="#69a7ca"/><stop offset="1" stop-color="#152d4b"/></linearGradient>
+    <linearGradient id="cover5" x2=".8" y2="1"><stop stop-color="#54a862"/><stop offset="1" stop-color="#152f25"/></linearGradient>
+    <linearGradient id="cover6" x2=".8" y2="1"><stop stop-color="#b69c52"/><stop offset="1" stop-color="#27212a"/></linearGradient>
+    <filter id="blur24" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="24"/></filter>
+    <filter id="blur8" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity=".32"/></filter>
+    <clipPath id="heroClip"><rect x="122" y="112" width="1276" height="335" rx="30"/></clipPath>
+    <style>
+      .ui { font-family: Inter, 'Segoe UI', Arial, sans-serif; fill: #fff7f2; }
+      .muted { fill: #d8c5c2; font-family: Inter, 'Segoe UI', Arial, sans-serif; }
+      .glass { fill: url(#glass); stroke: #fff0ed; stroke-opacity: .29; }
+      .inner { fill: url(#glassDark); stroke: #fff0ed; stroke-opacity: .17; }
+      .label { font: 600 11px Inter, 'Segoe UI', Arial, sans-serif; letter-spacing: 1.6px; fill: #ddbfc0; }
+    </style>
+  </defs>
+  <rect width="1440" height="900" fill="url(#bg)"/>
+  <ellipse cx="1100" cy="240" rx="530" ry="300" fill="url(#redGlow)" filter="url(#blur24)"/>
+  <ellipse cx="990" cy="800" rx="500" ry="260" fill="url(#greenGlow)" filter="url(#blur24)"/>
+  <ellipse cx="120" cy="800" rx="360" ry="220" fill="url(#redGlow)" filter="url(#blur24)" opacity=".48"/>
+  <!-- ambient skyline behind every surface -->
+  <g opacity=".26" fill="#101a20">
+    <path d="M120 488h102v-73h18v-68h25v141h28V382h20v-38h22v144h28V407h16v-54h24v135h33V393h21v-87h28v182h27V370h22v-42h22v160h36V399h18v-66h31v155h25V386h21v-39h27v141h34V372h19v-88h24v204h31V397h22v-50h23v141h30V376h29v-63h24v175h31V412h17v-35h29v111h26V390h20v-64h24v162h25v-90h20v-44h26v134h40v-69h20v-41h24v110h42v-55h25v-58h18v113h42v-80h28v80H120z"/>
+    <path d="M180 504c80-35 120-15 188-36 81-26 135 8 226-17 80-22 151 14 232-14 92-32 188 6 265-14 100-26 174 17 252-22v80H180z" opacity=".8"/>
+  </g>
+  <path d="M0 670c200-90 280-85 475-34 170 45 256 58 427-9 172-67 330-58 538 20" fill="none" stroke="#59e3aa" stroke-opacity=".28" stroke-width="2" filter="url(#blur8)"/>
+  <path d="M0 710c200-90 280-85 475-34 170 45 256 58 427-9 172-67 330-58 538 20" fill="none" stroke="#ed4962" stroke-opacity=".22" stroke-width="2" filter="url(#blur8)"/>
+
+  <!-- floating navigation dock -->
+  <rect x="18" y="18" width="82" height="864" rx="30" fill="url(#glassDark)" stroke="#fff1ee" stroke-opacity=".28" filter="url(#shadow)"/>
+  <path d="M25 47Q60 17 93 43" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+  <rect x="34" y="34" width="50" height="50" rx="18" fill="#f34b60" fill-opacity=".15" stroke="#ff8c99" stroke-opacity=".38"/>
+  <path d="M47 59h6l3-8 7 17 4-10h7" fill="none" stroke="#ff7888" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g class="ui" font-size="9" text-anchor="middle" opacity=".92">
+    <rect x="28" y="112" width="62" height="50" rx="17" fill="#ed3c56" fill-opacity=".3" stroke="#ff9ba5" stroke-opacity=".6"/>
+    <path d="M48 135l10-9 10 9v12H52v-12m5 12v-7h4v7" fill="none" stroke="#fff8f3" stroke-width="1.8" stroke-linejoin="round"/><text x="59" y="174">Home</text>
+    <g fill="none" stroke="#e7d4d1" stroke-width="1.8" stroke-linecap="round">
+      <path d="M48 207h21M48 213h21M48 219h15"/><circle cx="43" cy="207" r="1" fill="#e7d4d1"/>
+      <circle cx="57" cy="269" r="11"/><path d="M57 263l5 6-5 6-5-6z"/>
+      <circle cx="51" cy="326" r="4"/><circle cx="65" cy="326" r="4"/><path d="M43 341c1-7 7-10 11-8m4 0c5-2 10 2 11 8"/>
+      <path d="M45 383v10m6-16v22m6-14v7m6-15v21m6-12v5"/>
+      <rect x="45" y="441" width="25" height="16" rx="4"/><path d="M53 441l3-5h6l3 5"/>
+      <path d="M44 509h26M48 516h18M53 523h13"/><circle cx="60" cy="509" r="2" fill="#e7d4d1"/>
+    </g>
+    <text x="59" y="238">Library</text><text x="59" y="300">Discover</text><text x="59" y="357">Social</text><text x="59" y="419">Audio</text><text x="59" y="477">Capture</text><text x="59" y="543">Performance</text>
+    <path d="M42 796h31M47 789v14m8-18v22m8-12v8" fill="none" stroke="#e7d4d1" stroke-width="1.8" stroke-linecap="round"/><text x="59" y="822">Downloads</text>
+    <circle cx="58" cy="850" r="11" fill="none" stroke="#e7d4d1" stroke-width="1.8"/><path d="M58 844v12m-6-6h12" stroke="#e7d4d1" stroke-width="1.8"/><text x="59" y="877">Settings</text>
+  </g>
+
+  <!-- translucent top bar -->
+  <rect x="120" y="18" width="1278" height="72" rx="24" fill="url(#glass)" stroke="#fff0ed" stroke-opacity=".25"/>
+  <text x="151" y="62" class="ui" font-size="21" font-weight="700">Home</text>
+  <rect x="552" y="35" width="360" height="38" rx="19" fill="#11080d" fill-opacity=".38" stroke="#fff1ee" stroke-opacity=".26"/>
+  <circle cx="578" cy="54" r="7" fill="none" stroke="#f4dfdc" stroke-width="1.8"/><path d="m583 59 5 5" stroke="#f4dfdc" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="602" y="59" class="muted" font-size="13">Search games, friends, groups...</text>
+  <circle cx="1292" cy="54" r="17" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".2"/><path d="M1285 54h14m-7-7v14" stroke="#f6e2de" stroke-width="1.6"/>
+  <rect x="1324" y="35" width="56" height="38" rx="19" fill="#fff" fill-opacity=".13" stroke="#fff" stroke-opacity=".3"/><circle cx="1343" cy="54" r="9" fill="#d54a59"/><text x="1360" y="58" class="ui" font-size="11">ME</text>
+
+  <!-- feature hero with atmospheric game art -->
+  <g clip-path="url(#heroClip)">
+    <rect x="122" y="112" width="1276" height="335" fill="url(#hero)"/>
+    <ellipse cx="1080" cy="226" rx="360" ry="210" fill="url(#redGlow)"/>
+    <path d="M700 390l100-160h38l-25-44h68l-21 45h42l-79 159zm180 0l72-138h30l-21-42h55l-18 43h32l-57 137zm135 0 46-116h33v116z" fill="#14151f" opacity=".9"/>
+    <path d="M700 390h570M761 290h95m90-29h70m54 39h40m85-62h90" stroke="#f14c65" stroke-opacity=".44" stroke-width="2"/>
+    <g fill="#ffd76c" opacity=".8"><circle cx="821" cy="278" r="2"/><circle cx="956" cy="255" r="2"/><circle cx="1087" cy="294" r="2"/><circle cx="1204" cy="236" r="2"/></g>
+    <rect x="122" y="112" width="1276" height="335" fill="url(#glassDark)" opacity=".44"/>
+    <path d="M149 113h1200" stroke="#fff" stroke-opacity=".3"/>
+  </g>
+  <rect x="122" y="112" width="1276" height="335" rx="30" fill="none" stroke="#fff0ed" stroke-opacity=".34"/>
+  <rect x="156" y="147" width="111" height="26" rx="13" fill="#08090d" fill-opacity=".45" stroke="#fff" stroke-opacity=".2"/>
+  <text x="172" y="164" class="label" font-size="9">FEATURED GAME</text>
+  <text x="156" y="260" class="ui" font-size="45" font-weight="800" letter-spacing="-1.5">CYBERPUNK 2077</text>
+  <text x="158" y="290" class="muted" font-size="15">Your next story starts here.</text>
+  <rect x="156" y="318" width="118" height="43" rx="21" fill="url(#play)" stroke="#ffc0c7" stroke-opacity=".55"/>
+  <path d="M177 331v17l14-8.5z" fill="#fff8f4"/><text x="199" y="345" class="ui" font-size="14" font-weight="700">Play now</text>
+  <rect x="290" y="318" width="116" height="43" rx="21" fill="#fff" fill-opacity=".09" stroke="#fff" stroke-opacity=".3"/>
+  <text x="312" y="345" class="ui" font-size="13" font-weight="650">View details</text>
+  <rect x="1350" y="250" width="32" height="32" rx="16" fill="#fff" fill-opacity=".14" stroke="#fff" stroke-opacity=".28"/><path d="m1363 260 7 6-7 6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- library strip -->
+  <text x="126" y="493" class="label">YOUR LIBRARY</text>
+  <text x="126" y="522" class="ui" font-size="20" font-weight="700">Jump back in</text>
+  <text x="1298" y="515" class="muted" font-size="12">View library</text><path d="m1369 510 8 7-8 7" fill="none" stroke="#e6cbc8" stroke-width="1.5"/>
+  <g filter="url(#shadow)">
+    <rect x="126" y="542" width="173" height="130" rx="19" fill="url(#cover1)" stroke="#ffb44d" stroke-width="2"/><path d="M126 623c39-58 67-48 92-34 26-29 51-26 81 5v59H126z" fill="#22222d" opacity=".8"/><text x="141" y="566" fill="#14121a" font-family="Arial" font-size="14" font-weight="900">CYBERPUNK</text>
+    <rect x="315" y="542" width="173" height="130" rx="19" fill="url(#cover2)" stroke="#fff" stroke-opacity=".25"/><path d="M315 637l45-70 40 38 38-53 50 52v68H315z" fill="#0d111b" opacity=".75"/><text x="332" y="566" class="ui" font-size="13" font-weight="800">GHOSTWIRE</text>
+    <rect x="504" y="542" width="173" height="130" rx="19" fill="url(#cover3)" stroke="#fff" stroke-opacity=".25"/><path d="M504 630l56-53 29 23 34-42 54 39v75H504z" fill="#160f18" opacity=".78"/><text x="521" y="566" class="ui" font-size="15" font-weight="800">REDFALL</text>
+    <rect x="693" y="542" width="173" height="130" rx="19" fill="url(#cover4)" stroke="#fff" stroke-opacity=".25"/><path d="M693 636l56-62 33 31 43-51 41 57v61H693z" fill="#111c2b" opacity=".76"/><text x="710" y="566" class="ui" font-size="13" font-weight="800">FLIGHT SIM</text>
+    <rect x="882" y="542" width="173" height="130" rx="19" fill="url(#cover5)" stroke="#fff" stroke-opacity=".25"/><path d="M882 622l43-40 32 15 38-38 60 43v62H882z" fill="#13251d" opacity=".8"/><text x="899" y="566" class="ui" font-size="14" font-weight="800">MINECRAFT</text>
+    <rect x="1071" y="542" width="173" height="130" rx="19" fill="url(#cover6)" stroke="#fff" stroke-opacity=".25"/><circle cx="1156" cy="612" r="33" fill="none" stroke="#f7d46a" stroke-opacity=".7" stroke-width="2"/><path d="M1156 580l8 28 24 8-24 8-8 27-8-27-24-8 24-8z" fill="#f3d477" fill-opacity=".55"/><text x="1088" y="566" class="ui" font-size="14" font-weight="800">ELDEN RING</text>
+    <rect x="1260" y="542" width="138" height="130" rx="19" fill="url(#cover1)" stroke="#fff" stroke-opacity=".25"/><path d="M1260 630l42-51 33 28 30-43 33 51v57h-138z" fill="#14141c" opacity=".8"/><text x="1277" y="566" class="ui" font-size="14" font-weight="800">FORZA</text>
+  </g>
+
+  <!-- three content glass cards -->
+  <g filter="url(#shadow)">
+    <rect x="126" y="702" width="397" height="158" rx="24" class="glass"/>
+    <rect x="542" y="702" width="397" height="158" rx="24" class="glass"/>
+    <rect x="958" y="702" width="440" height="158" rx="24" class="glass"/>
+  </g>
+  <path d="M145 703h350" stroke="#fff" stroke-opacity=".25"/>
+  <circle cx="153" cy="733" r="11" fill="#ed5267" fill-opacity=".18" stroke="#ff9aa6" stroke-opacity=".5"/><path d="M148 733h10m-5-5v10" stroke="#ff9aa6" stroke-width="1.5"/>
+  <text x="174" y="738" class="ui" font-size="15" font-weight="700">Performance</text><text x="476" y="738" class="muted" font-size="11" text-anchor="end">Details →</text>
+  <text x="151" y="773" class="muted" font-size="12">CPU</text><text x="484" y="773" class="ui" font-size="12" font-weight="700" text-anchor="end">18%</text><rect x="151" y="782" width="332" height="7" rx="4" fill="#09070a" fill-opacity=".48"/><rect x="151" y="782" width="164" height="7" rx="4" fill="#56dba5"/>
+  <text x="151" y="814" class="muted" font-size="12">GPU</text><text x="484" y="814" class="ui" font-size="12" font-weight="700" text-anchor="end">42%</text><rect x="151" y="823" width="332" height="7" rx="4" fill="#09070a" fill-opacity=".48"/><rect x="151" y="823" width="210" height="7" rx="4" fill="#fa6174"/>
+
+  <path d="M561 703h350" stroke="#fff" stroke-opacity=".25"/>
+  <circle cx="570" cy="733" r="11" fill="#ed5267" fill-opacity=".18" stroke="#ff9aa6" stroke-opacity=".5"/><path d="M565 733l4 4 7-9" fill="none" stroke="#ff9aa6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="591" y="738" class="ui" font-size="15" font-weight="700">Most Played</text><text x="891" y="738" class="muted" font-size="11" text-anchor="end">This month</text>
+  <g><rect x="563" y="758" width="34" height="34" rx="10" fill="url(#cover6)"/><text x="609" y="774" class="ui" font-size="12" font-weight="650">Elden Ring</text><text x="609" y="787" class="muted" font-size="10">128 hours</text>
+    <rect x="563" y="800" width="34" height="34" rx="10" fill="url(#cover3)"/><text x="609" y="816" class="ui" font-size="12" font-weight="650">Valorant</text><text x="609" y="829" class="muted" font-size="10">74 hours</text></g>
+
+  <path d="M978 703h400" stroke="#fff" stroke-opacity=".25"/>
+  <circle cx="986" cy="733" r="11" fill="#58dba5" fill-opacity=".14" stroke="#86ebc1" stroke-opacity=".55"/><path d="M986 725v13m-5-5 5 5 5-5" fill="none" stroke="#9df0cc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1008" y="738" class="ui" font-size="15" font-weight="700">Downloads</text><text x="1357" y="738" class="muted" font-size="11" text-anchor="end">Open →</text>
+  <rect x="980" y="758" width="70" height="76" rx="13" fill="url(#cover4)" stroke="#fff" stroke-opacity=".25"/><text x="1015" y="801" class="ui" text-anchor="middle" font-size="10" font-weight="800">FORZA</text>
+  <text x="1064" y="778" class="ui" font-size="12" font-weight="650">Forza Horizon 5</text><text x="1064" y="795" class="muted" font-size="10">62 GB of 100 GB</text>
+  <text x="1064" y="833" class="ui" font-size="19" font-weight="700">62%</text><rect x="1120" y="820" width="238" height="7" rx="4" fill="#08070a" fill-opacity=".52"/><rect x="1120" y="820" width="147" height="7" rx="4" fill="#ff6677"/>
+  <text x="719" y="887" class="muted" text-anchor="middle" font-size="10">Liquid glass dashboard concept • translucent surfaces, layered depth, readable controls</text>
+</svg>

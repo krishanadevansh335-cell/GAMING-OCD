@@ -6,6 +6,8 @@ pub struct Profile {
     pub username: String,
     pub display_name: String,
     pub created_at: String,
+    #[serde(default)]
+    pub needs_username: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -30,7 +32,8 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProfileUpdate {
-    pub display_name: String,
+    pub display_name: Option<String>,
+    pub username: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,6 +121,13 @@ impl CommunicationClient {
             .await?
             .json()
             .await
+            .map_err(|e| format!("Invalid communication service response: {e}"))
+    }
+    pub async fn google_login(&self, id_token: &str, nonce: &str) -> Result<AuthResponse, String> {
+        let url = format!("{}/v1/auth/google", self.base_url);
+        let response = self.http.post(&url).json(&serde_json::json!({"id_token": id_token, "nonce": nonce}))
+            .send().await.map_err(|e| request_error(&url, e))?;
+        checked(response).await?.json().await
             .map_err(|e| format!("Invalid communication service response: {e}"))
     }
     async fn auth(&self, path: &str, credentials: &Registration) -> Result<AuthResponse, String> {

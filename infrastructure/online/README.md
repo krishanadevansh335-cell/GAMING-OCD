@@ -6,7 +6,7 @@ Nothing here deploys or purchases services. Obtain approval before provisioning 
 
 Use LiveKit Cloud for media. Host the Rust communication API, Node voice token service and PostgreSQL together in one region. Render supports Docker web services and managed Postgres. Railway is another option. Friends install the desktop app; they do not run a local server.
 
-The desktop connects to the communication API for accounts and squads and to the voice service for room tokens. The voice service validates sessions and permissions with the communication API. LiveKit Cloud carries voice and screen media directly. PostgreSQL remains private.
+The desktop connects to the communication API for shared accounts and squads and to the voice service for room tokens. Every installed desktop uses the same hosted communication API and private PostgreSQL database, so account profiles and social data are available across PCs. The voice service validates sessions and permissions with the communication API. LiveKit Cloud carries voice and screen media directly. PostgreSQL remains private.
 
 ## Hosting choices and cost
 
@@ -18,7 +18,7 @@ Prices and allowances can change. Estimate costs from actual participant counts,
 
 ## Build and configure after approval
 
-1. Create a private PostgreSQL database and a backup policy. Use the provider's encrypted connection string where supported. The communication service runs SQLx migrations at startup; test migrations against a disposable database first.
+1. Create a private PostgreSQL database and a backup policy. Use the provider's encrypted connection string where supported. The communication service runs SQLx migrations at startup; test migrations against a disposable database first. Keep the desktop connected to the hosted communication service rather than configuring each player's computer with a database connection.
 2. Build `infrastructure/online/Communication.Dockerfile` with the repository root as the Docker context. Set `DATABASE_URL` and a randomly generated `VOICE_REVOCATION_SECRET` of at least 32 characters. The platform supplies `PORT`. Expose HTTPS and WebSocket upgrades for the communication service. Health endpoint is `/v1/health`.
 3. Build `infrastructure/online/Voice.Dockerfile` with the same context. Set `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `COMMUNICATION_URL` and the same `VOICE_REVOCATION_SECRET` in the host's secret manager. Use the communication service's HTTPS base URL. Set `VOICE_BIND_HOST=0.0.0.0` and allow the platform to supply `PORT`. Health endpoint is `/health`.
 4. Keep `VOICE_ALLOWED_ORIGINS` empty for the native desktop client. If adding a browser client, explicitly list its exact HTTPS origins. The Rust API does not enable browser CORS. Never use wildcard CORS with credentials. Native requests without an Origin header still require authentication.

@@ -130,9 +130,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let app = build_router(AppState::new(db, presence));
-    let addr: SocketAddr = env::var("GCC_COMMUNICATION_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:47832".into())
-        .parse()?;
+    let bind = env::var("GCC_COMMUNICATION_BIND").unwrap_or_else(|_| {
+        env::var("PORT")
+            .map(|port| format!("0.0.0.0:{port}"))
+            .unwrap_or_else(|_| "127.0.0.1:47832".into())
+    });
+    let addr: SocketAddr = bind.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "communication server listening");
     axum::serve(
@@ -159,6 +162,7 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/v1/auth/register", post(register))
         .route("/v1/auth/login", post(login))
+        .route("/v1/auth/google", post(google_login))
         .route("/v1/auth/logout", post(logout))
         .route("/v1/me", get(get_profile).patch(update_profile))
         .route("/v1/events", get(websocket))
@@ -247,6 +251,7 @@ fn profile(row: &sqlx::postgres::PgRow) -> Profile {
         username: row.get("username"),
         display_name: row.get("display_name"),
         created_at: row.get::<DateTime<Utc>, _>("created_at").to_rfc3339(),
+        needs_username: !row.get::<bool, _>("username_chosen"),
     }
 }
 async fn insert_session(db: &PgPool, user_id: Uuid) -> ApiResult<(String, DateTime<Utc>)> {
@@ -267,7 +272,7 @@ async fn insert_session(db: &PgPool, user_id: Uuid) -> ApiResult<(String, DateTi
     Ok((token, expiry))
 }
 async fn auth_response(db: &PgPool, user_id: Uuid) -> ApiResult<Json<AuthResponse>> {
-    let row=sqlx::query("SELECT u.id,u.username,u.created_at,p.display_name FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1").bind(user_id).fetch_one(db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not load profile."))?;
+    let row=sqlx::query("SELECT u.id,u.username,u.username_chosen,u.created_at,p.display_name FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1").bind(user_id).fetch_one(db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not load profile."))?;
     let (token, expiry) = insert_session(db, user_id).await?;
     Ok(Json(AuthResponse {
         token,
@@ -391,6 +396,83 @@ async fn login(
     security::audit(&s.db, Some(row.get("id")), "login_succeeded").await;
     auth_response(&s.db, row.get("id")).await
 }
+
+const GOOGLE_CLIENT_ID: &str = "856333569216-so7t6ed8cfjf0hkr40q0bv5s6t0icbau.apps.googleusercontent.com";
+
+#[derive(serde::Deserialize)]
+struct GoogleLoginInput { id_token: String, nonce: String }
+#[derive(serde::Deserialize)]
+struct GoogleJwkSet { keys: Vec<GoogleJwk> }
+#[derive(serde::Deserialize)]
+struct GoogleJwk { kid: String, n: String, e: String }
+#[derive(serde::Deserialize)]
+struct GoogleClaims {
+    iss: String,
+    aud: serde_json::Value,
+    exp: i64,
+    sub: String,
+    email: String,
+    email_verified: bool,
+    #[serde(default)] azp: Option<String>,
+    #[serde(default)] name: String,
+    nonce: String,
+}
+
+async fn google_login(State(s): State<AppState>, Json(input): Json<GoogleLoginInput>) -> ApiResult<Json<AuthResponse>> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
+    if input.id_token.len() > 8192 { return Err(ApiError(StatusCode::UNAUTHORIZED, "Invalid Google identity token.")); }
+    let parts: Vec<&str> = input.id_token.split('.').collect();
+    if parts.len() != 3 { return Err(ApiError(StatusCode::UNAUTHORIZED, "Invalid Google identity token.")); }
+    let header: serde_json::Value = URL_SAFE_NO_PAD.decode(parts[0]).ok().and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or(ApiError(StatusCode::UNAUTHORIZED, "Invalid Google identity token."))?;
+    if header.get("alg").and_then(|v| v.as_str()) != Some("RS256") { return Err(ApiError(StatusCode::UNAUTHORIZED, "Unsupported Google identity token.")); }
+    let kid = header.get("kid").and_then(|v| v.as_str()).ok_or(ApiError(StatusCode::UNAUTHORIZED, "Invalid Google identity token."))?;
+    let keys: GoogleJwkSet = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(8)).build()
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "Google sign-in verification is unavailable."))?
+        .get("https://www.googleapis.com/oauth2/v3/certs").send().await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "Google sign-in verification is unavailable."))?
+        .error_for_status().map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "Google sign-in verification is unavailable."))?
+        .json().await.map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "Google sign-in verification is unavailable."))?;
+    let jwk = keys.keys.iter().find(|key| key.kid == kid).ok_or(ApiError(StatusCode::UNAUTHORIZED, "Google signing key was not recognized."))?;
+    let modulus = URL_SAFE_NO_PAD.decode(&jwk.n).map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "Invalid Google signing key."))?;
+    let exponent = URL_SAFE_NO_PAD.decode(&jwk.e).map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "Invalid Google signing key."))?;
+    let signature = URL_SAFE_NO_PAD.decode(parts[2]).map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "Invalid Google signature."))?;
+    RsaPublicKeyComponents { n: &modulus, e: &exponent }.verify(&RSA_PKCS1_2048_8192_SHA256, format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
+        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "Google identity token signature is invalid."))?;
+    let claims: GoogleClaims = URL_SAFE_NO_PAD.decode(parts[1]).ok().and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or(ApiError(StatusCode::UNAUTHORIZED, "Invalid Google identity token."))?;
+    let client_id = std::env::var("GOOGLE_OAUTH_CLIENT_ID").unwrap_or_else(|_| GOOGLE_CLIENT_ID.into());
+    let audience_matches = claims.aud.as_str() == Some(client_id.as_str())
+        || claims.aud.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some(client_id.as_str())) && claims.azp.as_deref() == Some(client_id.as_str()));
+    if !["accounts.google.com", "https://accounts.google.com"].contains(&claims.iss.as_str()) || !audience_matches || claims.exp <= Utc::now().timestamp() || claims.sub.is_empty() || !claims.email_verified || claims.nonce != input.nonce {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "Google identity token is expired or has invalid account details."));
+    }
+    let email = validate_email(&claims.email)?;
+    let user_id: Uuid;
+    let mut tx = s.db.begin().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))?;
+    if let Some(row) = sqlx::query("SELECT id,disabled_at FROM users WHERE google_sub=$1").bind(&claims.sub).fetch_optional(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))? {
+        if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some() { return Err(ApiError(StatusCode::FORBIDDEN, "This account is disabled.")); }
+        user_id = row.get("id");
+    } else if let Some(row) = sqlx::query("SELECT id,google_sub,disabled_at FROM users WHERE lower(email)=lower($1)").bind(&email).fetch_optional(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Database unavailable."))? {
+        if row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some() { return Err(ApiError(StatusCode::FORBIDDEN, "This account is disabled.")); }
+        if row.get::<Option<String>, _>("google_sub").is_some() { return Err(ApiError(StatusCode::CONFLICT, "This email is already linked to another Google account.")); }
+        user_id = row.get("id");
+        sqlx::query("UPDATE users SET google_sub=$1 WHERE id=$2").bind(&claims.sub).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::CONFLICT, "Could not link this Google account."))?;
+    } else {
+        user_id = Uuid::new_v4();
+        let username = format!("google_{}", &user_id.simple().to_string()[..16]);
+        let display_name = claims.name.trim();
+        let display_name = if display_name.is_empty() { email.split('@').next().unwrap_or("Player") } else { display_name };
+        let display_name = display_name.chars().take(64).collect::<String>();
+        let unusable_hash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQxMjM0NTY3OA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        sqlx::query("INSERT INTO users(id,username,email,password_hash,google_sub,username_chosen) VALUES($1,$2,$3,$4,$5,FALSE)").bind(user_id).bind(username).bind(&email).bind(unusable_hash).bind(&claims.sub).execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::CONFLICT, "Could not create the Google account."))?;
+        sqlx::query("INSERT INTO profiles(user_id,display_name) VALUES($1,$2)").bind(user_id).bind(display_name).execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Could not create profile."))?;
+    }
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Could not save Google account."))?;
+    security::audit(&s.db, Some(user_id), "google_login_succeeded").await;
+    auth_response(&s.db, user_id).await
+}
 pub(crate) async fn authenticated(db: &PgPool, headers: &HeaderMap) -> ApiResult<Uuid> {
     let raw = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -427,7 +509,7 @@ async fn logout(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Stat
 }
 async fn get_profile(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Profile>> {
     let id = authenticated(&s.db, &headers).await?;
-    let row=sqlx::query("SELECT u.id,u.username,u.created_at,p.display_name FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1").bind(id).fetch_one(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not load profile."))?;
+    let row=sqlx::query("SELECT u.id,u.username,u.username_chosen,u.created_at,p.display_name FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1").bind(id).fetch_one(&s.db).await.map_err(|_|ApiError(StatusCode::INTERNAL_SERVER_ERROR,"Could not load profile."))?;
     Ok(Json(profile(&row)))
 }
 async fn update_profile(
@@ -436,24 +518,40 @@ async fn update_profile(
     Json(update): Json<ProfileUpdate>,
 ) -> ApiResult<Json<Profile>> {
     let id = authenticated(&s.db, &headers).await?;
-    let name = update.display_name.trim();
-    if name.is_empty() || name.chars().count() > 32 {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Display name must contain 1–32 characters.",
-        ));
+    if let Some(username) = update.username {
+        let username = username.trim().to_ascii_lowercase();
+        if !(3..=32).contains(&username.len()) || !username.chars().all(|x| x.is_ascii_alphanumeric() || x == '_' || x == '-') {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "Username must be 3–32 letters, numbers, _ or -."));
+        }
+        let result = sqlx::query("UPDATE users SET username=$1,username_chosen=TRUE WHERE id=$2")
+            .bind(&username).bind(id).execute(&s.db).await;
+        if let Err(error) = result {
+            if error.as_database_error().is_some_and(|db| db.code().as_deref() == Some("23505")) {
+                return Err(ApiError(StatusCode::CONFLICT, "That username is already taken. Try another one."));
+            }
+            return Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Could not save username."));
+        }
     }
-    sqlx::query("UPDATE profiles SET display_name=$1,updated_at=now() WHERE user_id=$2")
-        .bind(name)
-        .bind(id)
-        .execute(&s.db)
-        .await
-        .map_err(|_| {
-            ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not update profile.",
-            )
-        })?;
+    if let Some(display_name) = update.display_name {
+        let name = display_name.trim();
+        if name.is_empty() || name.chars().count() > 32 {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Display name must contain 1–32 characters.",
+            ));
+        }
+        sqlx::query("UPDATE profiles SET display_name=$1,updated_at=now() WHERE user_id=$2")
+            .bind(name)
+            .bind(id)
+            .execute(&s.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not update profile.",
+                )
+            })?;
+    }
     get_profile(State(s), headers).await
 }
 async fn websocket(State(s): State<AppState>, ws: WebSocketUpgrade) -> impl IntoResponse {

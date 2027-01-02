@@ -12,6 +12,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const SERVICE: &str = "gaming-ocd-communication";
 const ACCOUNT: &str = "active-session";
+const GOOGLE_CLIENT_ID: &str = "856333569216-so7t6ed8cfjf0hkr40q0bv5s6t0icbau.apps.googleusercontent.com";
 static CONNECTION: OnceLock<Mutex<String>> = OnceLock::new();
 static SOCKET_GENERATION: AtomicU64 = AtomicU64::new(0);
 static TEMPORARY_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -286,6 +287,66 @@ pub async fn communication_login(
     start_socket(app, response.token);
     Ok(response.profile)
 }
+
+#[tauri::command]
+pub async fn communication_google_login(app: AppHandle) -> Result<Profile, String> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+    use tauri_plugin_opener::OpenerExt;
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await
+        .map_err(|_| "Could not start the Google sign-in callback.")?;
+    let port = listener.local_addr().map_err(|_| "Could not prepare Google sign-in.")?.port();
+    let redirect_uri = format!("http://127.0.0.1:{port}");
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut auth = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
+        .map_err(|_| "Could not prepare Google sign-in.")?;
+    auth.query_pairs_mut()
+        .append_pair("client_id", GOOGLE_CLIENT_ID)
+        .append_pair("redirect_uri", &redirect_uri)
+        .append_pair("response_type", "code")
+        .append_pair("scope", "openid email profile")
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("nonce", &nonce)
+        .append_pair("state", &state);
+    app.opener().open_url(auth.as_str(), None::<&str>)
+        .map_err(|_| "Could not open your browser for Google sign-in.")?;
+
+    let (mut stream, _) = tokio::time::timeout(std::time::Duration::from_secs(180), listener.accept())
+        .await.map_err(|_| "Google sign-in timed out. Please try again.")?
+        .map_err(|_| "Could not receive the Google sign-in response.")?;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut request = [0u8; 8192];
+    let size = stream.read(&mut request).await.map_err(|_| "Could not read the Google sign-in response.")?;
+    let first_line = std::str::from_utf8(&request[..size]).ok().and_then(|s| s.lines().next())
+        .ok_or("Invalid Google sign-in response.")?;
+    let target = first_line.split_whitespace().nth(1).ok_or("Invalid Google sign-in response.")?;
+    let callback = reqwest::Url::parse(&format!("http://127.0.0.1:{port}{target}"))
+        .map_err(|_| "Invalid Google sign-in response.")?;
+    if callback.path() != "/" { return Err("Invalid Google sign-in callback path.".into()); }
+    let query: std::collections::HashMap<String, String> = callback.query_pairs().into_owned().collect();
+    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!doctype html><title>ONYX LUNCHER</title><p>Google sign-in complete. You can return to ONYX LUNCHER.</p>").await;
+    if query.get("state") != Some(&state) { return Err("Google sign-in state check failed. Please try again.".into()); }
+    if let Some(error) = query.get("error") { return Err(format!("Google sign-in was not completed ({error}).")); }
+    let code = query.get("code").ok_or("Google did not return an authorization code.")?;
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(20)).build()
+        .map_err(|_| "Could not initialize Google sign-in.")?;
+    let response = http.post("https://oauth2.googleapis.com/token").form(&[
+        ("code", code.as_str()), ("client_id", GOOGLE_CLIENT_ID), ("code_verifier", verifier.as_str()),
+        ("redirect_uri", redirect_uri.as_str()), ("grant_type", "authorization_code"),
+    ]).send().await.map_err(|_| "Google token exchange failed. Check your connection and OAuth client configuration.")?;
+    if !response.status().is_success() { return Err("Google rejected the sign-in code. Check that this is a Desktop OAuth client ID.".into()); }
+    let tokens: serde_json::Value = response.json().await.map_err(|_| "Google returned an invalid token response.")?;
+    let id_token = tokens.get("id_token").and_then(serde_json::Value::as_str).ok_or("Google did not return an identity token.")?;
+    let response = client()?.google_login(id_token, &nonce).await?;
+    save_token(&response.token)?;
+    start_socket(app, response.token);
+    Ok(response.profile)
+}
 #[tauri::command]
 pub async fn communication_restore_session(app: AppHandle) -> Result<Option<Profile>, String> {
     let Some(token) = load_token()? else {
@@ -314,7 +375,7 @@ pub fn communication_storage_warning() -> Option<String> {
 pub async fn communication_update_profile(display_name: String) -> Result<Profile, String> {
     let token = load_token()?.ok_or_else(|| "Sign in to edit your profile.".to_string())?;
     client()?
-        .update_profile(&token, &ProfileUpdate { display_name })
+        .update_profile(&token, &ProfileUpdate { display_name: Some(display_name), username: None })
         .await
 }
 #[tauri::command]

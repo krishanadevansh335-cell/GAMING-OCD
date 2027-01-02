@@ -16,7 +16,7 @@ import { SettingsPage } from '../pages/Settings/SettingsPage';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { LaunchOutcome } from '../types/game';
-import { AccountGate } from '../components/communication/AccountGate';
+import { AccountGate, UsernameSetup } from '../components/communication/AccountGate';
 import { communicationService } from '../services/communicationService';
 import { useCommunicationStore } from '../stores/useCommunicationStore';
 import { CommunicationPage } from '../pages/Communication/CommunicationPage';
@@ -36,7 +36,7 @@ import { UpdatePrompt } from '../components/common/UpdatePrompt';
 import { useUpdaterStore } from '../store/useUpdaterStore';
 import { usePreferencesStore } from '../store/usePreferencesStore';
 
-const AppContent: React.FC = () => {
+const AuthenticatedAppContent: React.FC = () => {
   const consoleMode = useConsoleMode();
   useEffect(() => () => { useReplayStore.getState().stop(); }, []);
   useEffect(() => {
@@ -63,15 +63,12 @@ const AppContent: React.FC = () => {
     window.addEventListener('focus', check);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', check); };
   }, [autoCheckUpdates, checkForUpdate, recoverInterruptedUpdate]);
-  const [accountGateOpen, setAccountGateOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState('');
   const { activeTab, loadGames } = useGameStore();
   const games = useGameStore(s => s.games);
   const colorTheme = useAppearanceStore(s => s.theme);
 
   useEffect(() => { document.documentElement.dataset.gccTheme = colorTheme; }, [colorTheme]);
-  const account = useCommunicationStore(s => s.profile);
-  const restoreAccount = useCommunicationStore(s => s.restore);
   const setCommunicationStatus = useCommunicationStore(s => s.setStatus);
 
   useEffect(() => {
@@ -108,14 +105,14 @@ const AppContent: React.FC = () => {
 
   useEffect(() => {
     if (!isTauri()) return;
-    void restoreAccount();
     let stop: (() => void) | undefined;
     let disposed = false;
     void communicationService.onStatus(setCommunicationStatus).then(unlisten => {
       if (disposed) unlisten(); else stop = unlisten;
     });
+    void communicationService.connectionStatus().then(setCommunicationStatus).catch(() => {});
     return () => { disposed = true; stop?.(); };
-  }, [restoreAccount, setCommunicationStatus]);
+  }, [setCommunicationStatus]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -159,7 +156,7 @@ const AppContent: React.FC = () => {
       case 'performance':
         return <PerformancePage />;
       case 'audio':
-        return <AudioPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+        return <AudioPage />;
       case 'streaming':
         return <StreamingPage />;
       case 'deck':
@@ -172,9 +169,9 @@ const AppContent: React.FC = () => {
       case 'hardware':
         return <HardwarePage key={activeTab} initialSection={activeTab === 'display' || activeTab === 'lighting' ? activeTab : 'devices'} />;
       case 'settings':
-        return <SettingsPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+        return <SettingsPage />;
       case 'communication':
-        return <CommunicationPage onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined} />;
+        return <CommunicationPage />;
       default:
         return <LibraryPage />;
     }
@@ -187,15 +184,34 @@ const AppContent: React.FC = () => {
     <MusicRuntime />
     <SystemMediaControls />
     <GameMusicAutomation />
-    {consoleMode.open ? <ConsolePage onExit={consoleMode.exit} notice={consoleMode.notice} /> : <Shell onEnterConsole={consoleMode.enter} onConnectAccount={isTauri() && !account ? () => setAccountGateOpen(true) : undefined}>
+    {consoleMode.open ? <ConsolePage onExit={consoleMode.exit} notice={consoleMode.notice} /> : <Shell onEnterConsole={consoleMode.enter}>
       {consoleMode.notice && <p role="status" className="gcc-alert">{consoleMode.notice}</p>}
       {backupNotice && <div role="status" className="mb-3 rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-sm text-neutral-200">
         {backupNotice} <button className="ml-2 underline" onClick={() => setBackupNotice('')}>Dismiss</button>
       </div>}
       {renderActiveTab()}
     </Shell>}
-    {accountGateOpen && <AccountGate onClose={() => setAccountGateOpen(false)} />}
   </>;
+};
+const AppContent: React.FC = () => {
+  const profile = useCommunicationStore(s => s.profile);
+  const connectionStatus = useCommunicationStore(s => s.status);
+  const sessionChecked = useCommunicationStore(s => s.sessionChecked);
+  const restoreAccount = useCommunicationStore(s => s.restore);
+
+  useEffect(() => {
+    if (isTauri()) void restoreAccount();
+  }, [restoreAccount]);
+
+  if (!isTauri()) return <AccountGate required desktopOnly />;
+  if (isTauri() && !sessionChecked) {
+    return <main className="gcc-account-gate gcc-account-overlay" role="status" aria-live="polite">
+      <div className="gcc-account-card"><div className="gcc-brand-mark">O</div><p className="gcc-eyebrow">ONYX LUNCHER ACCOUNT</p><h1>Checking your account…</h1><p className="gcc-muted">Restoring your saved sign-in.</p></div>
+    </main>;
+  }
+  if (isTauri() && (!profile || connectionStatus === 'unauthorized')) return <AccountGate required />;
+  if (profile?.needs_username) return <UsernameSetup />;
+  return <AuthenticatedAppContent />;
 };
 export const App: React.FC = () => <DialogProvider><VoiceProvider><AppContent /></VoiceProvider></DialogProvider>;
 export default App;

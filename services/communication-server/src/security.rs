@@ -71,6 +71,7 @@ pub(crate) async fn rate_auth(State(s): State<AppState>, request: Request, next:
     let scope = match (request.method().as_str(), request.uri().path()) {
         ("POST", "/v1/auth/login") => Some(("login_ip", 60)),
         ("POST", "/v1/auth/register") => Some(("register_ip", 10)),
+        ("POST", "/v1/auth/google") => Some(("google_login_ip", 30)),
         ("GET", "/v1/steam/link/callback") => Some(("steam_callback_ip", 120)),
         _ => None,
     };

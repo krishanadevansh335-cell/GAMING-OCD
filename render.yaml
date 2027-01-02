@@ -16,6 +16,8 @@ services:
         fromDatabase:
           name: gaming-ocd-neel-db
           property: connectionString
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        value: 856333569216-so7t6ed8cfjf0hkr40q0bv5s6t0icbau.apps.googleusercontent.com
       - key: RUST_LOG
         value: communication_server=info,tower_http=warn
       - key: VOICE_SERVICE_URL

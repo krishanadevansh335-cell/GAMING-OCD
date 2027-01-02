@@ -174,6 +174,7 @@ pub fn run() {
             commands::music_online::music_clear_jamendo_key,
             commands::communication::communication_register,
             commands::communication::communication_login,
+            commands::communication::communication_google_login,
             commands::communication::communication_logout,
             commands::communication::communication_restore_session,
             commands::communication::communication_storage_warning,
